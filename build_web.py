@@ -13,7 +13,9 @@ from datetime import date
 from html import escape
 from pathlib import Path
 
+import quality
 from analyze import DB, LABELS, series, year_ago
+from dcf import ASSUMPTIONS, IMPLIED_LIMITS
 
 REPO = Path(__file__).resolve().parent
 OUT = REPO / "reports" / "finance_web"
@@ -276,6 +278,47 @@ def narrative(m, fy):
     return "<ul>" + "".join(f"<li>{escape(t)}</li>" for t in out) + "</ul>"
 
 
+def dcf_section(m, market, price):
+    """The DCF part of a company page. price: latest close or None."""
+    d = m.get("dcf") or {"skip": "분석 결과에 DCF 가 없음"}
+    title = "<h2>DCF (현금흐름할인) 분석</h2>"
+    if "skip" in d:
+        return title + f"<p>계산하지 않음: {escape(d['skip'])}.</p>"
+    scale, name_of_unit = unit(market)
+    per_share = ""
+    if price:
+        fair = price * (1 + d["upside"] / 100)
+        text = f"{fair:,.0f}원" if market == "KR" else f"{fair:,.2f}달러"
+        per_share = f" · 주당 환산 <b>{text}</b>"
+    implied = (
+        f"{IMPLIED_LIMITS[0]:.0f}~{IMPLIED_LIMITS[1]:.0f}% 범위 밖"
+        if d["implied_growth"] is None
+        else f"연 {d['implied_growth']:.1f}%"
+    )
+    body = (
+        f"<p>추정 주주가치 <b>{d['value'] / scale:,.0f}</b> {name_of_unit} (시가총액 {m['market_cap'] / scale:,.0f}){per_share} · "
+        f"현재 가격 대비 <b>{d['upside']:+.0f}%</b></p>"
+        f"<p>지금 주가가 전제하는 성장률(역산 DCF): <b>{implied}</b> · 과거 3개년 매출 성장률: 연 {d['past_growth']:.1f}%</p>"
+        f"<ul><li>기준 잉여현금흐름 {d['base_fcf'] / scale:,.0f} {name_of_unit}: 최근 3개 회계연도와 최근 4개 분기의 평균, 지배주주 몫 {d['owner_share'] * 100:.0f}%</li>"
+        f"<li>성장률 {d['growth']:.1f}%로 5년, 이후 5년간 영구성장률 {d['terminal']:.1f}%까지 낮아짐</li>"
+        f"<li>할인율(자기자본비용) {d['rate']:.1f}% · 가치 중 10년 이후 몫 {d['terminal_share']:.0f}%</li></ul>"
+    )
+    rows = [
+        tr([td(f"할인율 {r:.1f}%")] + [num(v, 0, "%") for v in line])
+        for r, line in zip(d["rates"], d["grid"], strict=True)
+    ]
+    body += "<p>가정을 바꿨을 때 현재 가격 대비</p>" + table(
+        ["", *[f"영구성장 {t:.1f}%" for t in d["terminals"]]], rows
+    )
+    return (
+        title
+        + body
+        + "<p class=note>가정은 시장별로 같게 고정한 값이며 회사별 위험을 반영하지 않습니다. 현금·차입금은 따로 더하거나 빼지 않습니다. "
+        "리스료 상환(재무활동)은 빼지 못해 유통·항공·통신처럼 리스가 많은 회사는 높게 나올 수 있습니다. "
+        "설비투자가 크게 늘었거나 선수금·금융 자회사로 현금흐름이 출렁이는 회사는 결과가 크게 어긋날 수 있습니다.</p>"
+    )
+
+
 def company_page(db, row):
     code, market, name = row["code"], row["market"], row["name"]
     m, reasons, warns = (
@@ -430,6 +473,9 @@ def company_page(db, row):
         "실적 발표는 분기 말보다 1~3개월 뒤이므로, 그 날의 주가에는 해당 실적이 아직 알려지기 전입니다.</p>"
     )
 
+    body += dcf_section(m, market, current[1] if current else None)
+    body += quality.section(m, bool(row["cyclical"]))
+
     events = db.execute(
         "SELECT date, kind, title, url FROM event WHERE code=? ORDER BY date DESC LIMIT 60", (code,)
     ).fetchall()
@@ -540,6 +586,11 @@ def comparison(rows):
                     num(m["per"]),
                     num(m["pbr"], 2),
                     num(m["fcf_yield"]),
+                    num(m.get("dcf", {}).get("upside"), 0),
+                    num(m.get("dcf", {}).get("implied_growth")),
+                    num(m.get("rs_rank"), 0),
+                    num(sum(ok for _, ok in m["trend"]) if m.get("trend") else None, 0),
+                    num(m.get("normalized_per")),
                     num(m["from_high"], 0),
                     num(m["return_6m"], 0),
                     td(m["latest_quarter"] or "-"),
@@ -561,6 +612,11 @@ def comparison(rows):
         "PER",
         "PBR",
         "FCF수익률%",
+        "DCF 괴리%",
+        "내재성장률%",
+        "상대강도",
+        "추세조건(7)",
+        "정상화PER",
         "고점대비%",
         "6개월%",
         "최근 분기",
@@ -677,6 +733,18 @@ GUIDE = [
         "높을수록 싸지만 일시적 투자 축소 여부 확인",
     ),
     (
+        "DCF 괴리",
+        "DCF 추정 주주가치 ÷ 시가총액 − 1",
+        "미래 잉여현금흐름의 현재 가치와 지금 가격의 차이",
+        f"플러스면 추정 가치가 가격보다 높음. 할인율·영구성장률은 한국 {ASSUMPTIONS['KR'][0]:.0f}%·{ASSUMPTIONS['KR'][1]}%, 미국 {ASSUMPTIONS['US'][0]:.0f}%·{ASSUMPTIONS['US'][1]}%로 고정. 가정에 매우 민감하며 판정에는 쓰지 않음",
+    ),
+    (
+        "내재성장률 (역산 DCF)",
+        "DCF 가치가 시가총액과 같아지는 초기 성장률",
+        "지금 주가가 기대하는 성장",
+        "과거 성장률보다 훨씬 높으면 기대가 크게 반영된 가격",
+    ),
+    (
         "PER",
         "시가총액 ÷ 최근 4개 분기 순이익",
         "이익 대비 가격",
@@ -724,6 +792,11 @@ RULES = [
 
 FEATURES = [
     (
+        "DCF와 역산 DCF",
+        "dexter-with-korea, ai-equity-research-agent",
+        "영업현금흐름 − 설비투자를 자기자본비용으로 할인. 민감도 표와 내재성장률",
+    ),
+    (
         "3개년 연간·분기 재무 수집",
         "dart-fss, OpenDartReader, edgartools",
         "DART 전체 재무제표 API, SEC companyfacts를 직접 호출",
@@ -760,11 +833,14 @@ FEATURES = [
 
 NOT_DONE = [
     "대화형 공시 조회 MCP (korean-dart-mcp, edgartools)",
-    "지주사 SOTP·물적분할 점검, DCF (dexter-with-korea, ai-equity-research-agent)",
+    "지주사 SOTP·물적분할 점검 (dexter-with-korea, ai-equity-research-agent)",
     "공시 원문(사업보고서 본문) 분석, 미국 내부자 거래(Form 4)",
     "업종 안에서의 상대 비교, 금융업(은행·보험·증권)",
     "애널리스트 형식 장문 리포트 (FinRobot)",
 ]
+
+
+GUIDE.extend(quality.GUIDE)
 
 
 def main():

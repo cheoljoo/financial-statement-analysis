@@ -7,7 +7,11 @@ Run: python3 analyze.py
 import json
 import sqlite3
 import sys
+from itertools import pairwise
 from pathlib import Path
+
+import dcf
+import quality
 
 DB = Path(__file__).resolve().parent / "data" / "finance.db"
 LABELS = {
@@ -158,6 +162,24 @@ def last(values):
     return values[max(values)] if values else None
 
 
+def dcf_of(db, code, m):
+    """DCF from the stored statements; see dcf.py."""
+    market = db.execute("SELECT market FROM company WHERE code=?", (code,)).fetchone()[0]
+    revenue = [v for _, v in sorted(series(db, code, "FY", "revenue").items())]
+    # a filer that switched its reporting currency (KRW -> USD) shows up as a jump of about a thousand times
+    if any(a > 0 and b > 0 and max(a / b, b / a) > 300 for a, b in pairwise(revenue)):
+        return {"skip": "연도별 금액의 통화·단위가 섞여 있음 (다른 지표도 믿을 수 없음)"}
+    ocf, capex = series(db, code, "FY", "ocf"), series(db, code, "FY", "capex")
+    annual = {end: ocf[end] - abs(capex[end]) for end in ocf if end in capex}
+    total = series(db, code, "Q", "equity_total") or series(db, code, "Q", "equity")
+    owner = series(db, code, "Q", "equity_owner")
+    # Korean statements are consolidated: leave out the part of the cash flow owned by minority shareholders
+    share = 1.0
+    if owner and total and last(total) > 0:
+        share = min(max(last(owner) / last(total), 0.0), 1.0)
+    return dcf.value(market, annual, m["fcf"], m["rev_cagr"], m["market_cap"], share)
+
+
 def verify(db, code):
     """Cross-checks (idea: custom-stock-analyst, ai-equity-research-agent)."""
     checks = []
@@ -292,6 +314,8 @@ def metrics(db, code, cyclical):
         (code,),
     ).fetchone()[0]
     m["audit_bad"] = bool(bad_opinion or unreliable)
+    m["dcf"] = dcf_of(db, code, m)
+    m.update(quality.company(db, code, m))
     return m
 
 
@@ -378,6 +402,7 @@ def main():
             ),
         )
     db.commit()
+    quality.add_ranks(db)
     print({LABELS[k]: v for k, v in counts.items()})
     return 0
 
