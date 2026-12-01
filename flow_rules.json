@@ -1,0 +1,20 @@
+{
+  "_설명": "외국인 수급에서 매수·매도 검토를 고르는 기준. 기존 BUY/SELL 판정과 따로 쓴다. 뜻과 확인 결과는 docs/foreign_flow.md",
+  "streak_days": 3,
+  "intensity_pct": 10,
+  "volume_ratio": {"buy": 1.0, "sell": 1.5},
+  "volume_base_days": 20,
+  "ma_days": 60,
+  "buy_classes": [
+    "BUY",
+    "WATCH"
+  ],
+  "sell_classes": [
+    "SELL",
+    "AVOID"
+  ],
+  "sell_signal_steps": [
+    "경계",
+    "매도 검토"
+  ]
+}

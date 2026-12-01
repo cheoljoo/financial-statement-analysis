@@ -17,9 +17,13 @@ from pathlib import Path
 
 import balance
 import direction
+import dividend
+import dividend_web
+import flow
 import notes
 import quality
 import review
+import search
 import signals
 import tracking
 from analyze import DB, LABELS, series, year_ago
@@ -46,14 +50,19 @@ TITLES = {
 
 STYLE = """body{font:15px/1.6 sans-serif;max-width:none;margin:1.5em 0;padding:0 2cm;color:#222}
 table{border-collapse:collapse;display:block;overflow-x:auto;margin:.5em 0}td,th{border:1px solid #ccc;padding:.2em .6em;white-space:nowrap}
-td.n{text-align:right}td.w{white-space:normal;min-width:18em}th{background:#f4f4f4;cursor:pointer}nav a{margin-right:1em}
+td.n{text-align:right}td.w{white-space:normal;min-width:18em}th{background:#f4f4f4;cursor:pointer}.menu{display:flex;flex-wrap:wrap;gap:.6em;align-items:stretch;border-bottom:1px solid #8886;padding-bottom:.8em}
+.menu div{display:flex;flex-direction:column;gap:2px;min-width:10em;border:1px solid #8886;border-radius:6px;padding:.4em .5em}
+.menu b{font-size:12px;color:#888;border-bottom:1px solid #8884;margin-bottom:2px}.menu a{text-decoration:none;padding:.05em .4em;border-radius:4px;white-space:nowrap}
+.menu a:hover{background:#8883}.menu a.here{background:var(--s1);color:#fff;font-weight:bold}
 .BUY{background:#e5f5e5}.WATCH{background:#fff6da}.SELL{background:#ffe9dc}.AVOID{background:#fbdede}.note{color:#666;font-size:13px}
 input,select{font:inherit;padding:.2em}summary{cursor:pointer;font-size:19px;font-weight:bold;margin:.6em 0}
 :root{--s1:#257de0;--s2:#f47230;--s3:#00b894;--ref:#777}
-.scroll{max-height:75vh;overflow:auto}.scroll table{display:table;overflow:visible}.scroll th{position:sticky;top:0}nav{line-height:2}svg text{font-size:11px}svg text.quote{paint-order:stroke;stroke:#fff;stroke-width:3px}@media(prefers-color-scheme:dark){:root{--s1:#338ced;--s2:#e76624;--s3:#00a888;--ref:#aaa}body{background:#181818;color:#ddd}th{background:#2a2a2a}
+.scroll{max-height:75vh;overflow:auto}.scroll table{display:table;overflow:visible}.scroll th{position:sticky;top:0}nav{line-height:1.7}svg text{font-size:11px}svg text.quote{paint-order:stroke;stroke:#fff;stroke-width:3px}@media(prefers-color-scheme:dark){:root{--s1:#338ced;--s2:#e76624;--s3:#00a888;--ref:#aaa}body{background:#181818;color:#ddd}th{background:#2a2a2a}
 .BUY{background:#17351b}.WATCH{background:#3a3213}.SELL{background:#44281a}.AVOID{background:#451b1b}svg text{fill:#ddd}svg text.quote{stroke:#181818}.note{color:#999}a{color:#8ab4f8}}"""
 
 SCRIPT = """<script>
+const norm=p=>p.replace(/\\/$/,'/index.html');
+document.querySelectorAll('.menu a').forEach(a=>{if(a.getAttribute('href')!=='/'&&norm(a.pathname)===norm(location.pathname))a.classList.add('here')});
 document.querySelectorAll('table.sort th').forEach((th,i)=>th.onclick=()=>{
  const t=th.closest('table'),rows=[...t.rows].slice(1),dir=th.dataset.d=th.dataset.d==='1'?'-1':'1';
  const v=r=>{const c=r.cells[th.cellIndex],n=parseFloat(c.dataset.v??c.textContent.replace(/,/g,''));return isNaN(n)?c.textContent:n};
@@ -75,9 +84,28 @@ ICON = (
 ICON_LINK = f"<link rel=icon type='image/svg+xml' href=\"data:image/svg+xml,{urllib.parse.quote(ICON)}\">"
 
 
+def menu_groups():
+    """[(heading, [(name, file)])]: every page is shown at once, grouped by what it is for."""
+    dividend_pages = [(name, file) for file, name in dividend_web.MENU if file != "foreign.html"]
+    return [
+        ("전체", [("Birkin 홈", "/"), ("요약", "index.html"), (search.TITLE, search.FILE)]),
+        ("지수별 재무분석", list(GROUPS)),
+        ("배당", dividend_pages),
+        ("수급·점검", [("외국인 매매", "foreign.html"), ("주석 재평가", "review.html"), ("검산", "checks.html")]),
+        ("도움말", [("지표 읽는 법", "guide.html"), ("기능과 참조 저장소", "features.html")]),
+    ]
+
+
+def menu(depth=""):
+    out = []
+    for heading, links in menu_groups():
+        items = "".join(f"<a href='{file if file.startswith('/') else depth + file}'>{escape(name)}</a>" for name, file in links)
+        out.append(f"<div><b>{escape(heading)}</b>{items}</div>")
+    return f"<nav class=menu>{''.join(out)}</nav>"
+
+
 def page(title, body, depth=""):
-    links = "".join(f"<a href='{depth}{file}'>{escape(name)}</a>" for name, file in GROUPS)
-    nav = f"<nav><a href='/'>홈</a><a href='{depth}index.html'>요약</a>{links}<a href='{depth}review.html'>주석 재평가</a><a href='{depth}guide.html'>지표 읽는 법</a><a href='{depth}features.html'>기능과 참조 저장소</a><a href='{depth}checks.html'>검산</a></nav>"
+    nav = menu(depth)
     return (
         f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
         f"<title>{escape(title)}</title>{ICON_LINK}<style>{STYLE}</style>{nav}<h1>{escape(title)}</h1>{body}"
@@ -519,6 +547,7 @@ def company_page(db, row):
     body += direction.section(db, code, m, market)
     body += balance.section(m.get("balance"), market)
     body += dcf_section(m, market, current[1] if current else None)
+    body += dividend_web.company_section(m, market) + dividend_web.foreign_section(m)
     body += review.section(db, code, m, market)
     body += notes.section(db, code)
     body += quality.section(m, bool(row["cyclical"]))
@@ -880,6 +909,10 @@ FEATURES = [
     ),
     ("이익의 질", "dexter-with-korea (kr-earnings-quality)", "현금/순이익, 매출채권·재고 격차"),
     ("전 종목 비교·거르기 표", "dartlab (scan)", "요약 화면의 정렬·검색"),
+    ("배당 안전성·배당주 선별·매수 시점", "claude-trading-skills (kanchi-dividend-sop, value·pullback screener)", "기준을 참조해 hub 의 배당 이력과 공시로 계산"),
+    ("배당 감시 (정상·주의·재검토)", "claude-trading-skills (kanchi-dividend-review-monitor)", "삭감, 지급 여력, 빚, 경고 공시, 구조적 약화"),
+    ("외국인 연속 매매", "hs (foreign_investor_tracker)", "순매수·순매도가 3거래일 이상 이어지는 종목, 거래량·기관·추세·기업 상태를 더한 검토 목록"),
+    ("종목 검색", "-", "선택 상자로 재무·가격·배당·수급 조건을 함께 거름"),
 ]
 
 NOT_DONE = [
@@ -895,10 +928,12 @@ GUIDE.extend(quality.GUIDE)
 GUIDE.extend(balance.GUIDE)
 GUIDE.extend(direction.GUIDE)
 GUIDE.extend(signals.GUIDE)
+GUIDE.extend(dividend_web.GUIDE)
 
 
 # a change in any of these renders every company page again
-CODE_FILES = ("build_web.py", "analyze.py", "dcf.py", "quality.py", "balance.py", "direction.py", "signals.py", "tracking.py", "notes.py", "review.py")
+CODE_FILES = ("build_web.py", "analyze.py", "dcf.py", "quality.py", "balance.py", "direction.py", "signals.py", "tracking.py", "notes.py", "review.py",
+              "dividend.py", "dividend_web.py", "dividend_rules.json", "flow.py", "flow_rules.json")
 # what company_page reads besides the company and analysis row
 PAGE_QUERIES = (
     "SELECT * FROM financial WHERE code=? ORDER BY period_type, period_end, metric",
@@ -964,6 +999,31 @@ def build_companies(db, rows, everything=False):
     return rendered
 
 
+def dividend_page_bodies(db, rows):
+    companies = []
+    for row in rows:
+        m = json.loads(row["metrics"])
+        last = db.execute("SELECT close FROM close_raw WHERE code=? ORDER BY date DESC LIMIT 1", (row["code"],)).fetchone()
+        companies.append({"code": row["code"], "name": row["name"], "market": row["market"], "d": m.get("dividend"), "f": m.get("foreign"),
+                          "m": m, "price": last and last[0]})
+    db.executescript(dividend.TABLES + flow.TABLES)
+    # the first record of a company is where it started, not a change
+    changes = db.execute(
+        "SELECT recorded_at, code, state, reasons FROM dividend_state s WHERE recorded_at > "
+        "(SELECT MIN(recorded_at) FROM dividend_state WHERE code=s.code) ORDER BY recorded_at DESC, code LIMIT 100").fetchall()
+    seen = db.execute("SELECT date, code, side, close FROM flow_signal WHERE grade=? ORDER BY date DESC, code LIMIT 100", (flow.REVIEW,))
+    return dividend_web.pages(companies, [(w, c, s, json.loads(r)) for w, c, s, r in changes], [tuple(r) for r in seen])
+
+
+def search_body(rows, groups):
+    companies = [{"code": r["code"], "name": r["name"], "market": r["market"], "class": r["class"], "cyclical": bool(r["cyclical"]),
+                  "groups": groups.get(r["code"], []), "m": json.loads(r["metrics"])} for r in rows]
+    latest = max((c["m"]["foreign"]["date"] for c in companies if c["m"].get("foreign")), default=None)
+    for c in companies:
+        c["latest_flow"] = latest
+    return search.body(companies)
+
+
 def main(argv=None):
     everything = "--all" in (sys.argv[1:] if argv is None else argv)
     if not DB.exists():
@@ -975,6 +1035,7 @@ def main(argv=None):
     rendered = build_companies(db, rows, everything)
     groups = load_groups()
     write_page(OUT / "index.html", index_page(db, rows, groups))
+    write_page(OUT / search.FILE, page(search.TITLE, search_body(rows, groups)))
     pages = group_pages(rows, groups)
     for filename, html in pages.items():
         write_page(OUT / filename, html)
@@ -995,6 +1056,8 @@ def main(argv=None):
     guide += "<h2>읽는 순서</h2><ol><li>위험 신호(감사의견, 적자, 현금 유출)부터 확인</li><li>3년 추세: 매출과 영업이익의 방향</li><li>최근 분기: 방향이 바뀌었는가</li><li>이익의 질: 현금이 따라오는가</li><li>마지막에 가격(PER·PBR)과 주가 추세</li></ol><p class=note>기준값은 단순화한 것이며 과거 데이터로 검증(백테스트)하지 않았습니다.</p>"
     write_page(OUT / "guide.html", page("지표 읽는 법", guide))
     write_page(OUT / "review.html", page("주석 반영 재평가", review.summary(db)))
+    for filename, (title, body) in dividend_page_bodies(db, rows).items():
+        write_page(OUT / filename, page(title, body))
 
     features = (
         "<p>저장소의 <b>방식과 아이디어를 참조해 새로 작성</b>했습니다. 해당 저장소의 코드를 복사하거나 설치해 쓰지 않았습니다.</p>"

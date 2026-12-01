@@ -33,7 +33,7 @@ python3 -m unittest discover -s tests
 
 DB: 외부 원자료는 `market-data-hub` 의 `hub.db`, 이 프로젝트의 자료와 계산 결과는 `data/finstat.db`.
 
-회사 화면은 `finstat.db` 의 `page` 표에 입력 자료와 소스(`build_web.py`, `analyze.py`, `dcf.py`, `quality.py`, `balance.py`, `direction.py`, `signals.py`, `tracking.py`, `notes.py`)의 지문을 저장해 두고, 같으면 다시 만들지 않습니다. 소스를 고치면 모든 회사 화면을 다시 만듭니다. 주가가 갱신되면 주가가 달라진 회사의 화면은 다시 만듭니다.
+회사 화면은 `finstat.db` 의 `page` 표에 입력 자료와 소스(`build_web.py`, `analyze.py`, `dcf.py`, `quality.py`, `balance.py`, `direction.py`, `signals.py`, `tracking.py`, `notes.py`, `review.py`, `dividend.py`, `dividend_web.py`, `dividend_rules.json`, `flow.py`, `flow_rules.json`)의 지문을 저장해 두고, 같으면 다시 만들지 않습니다. 소스를 고치면 모든 회사 화면을 다시 만듭니다. 주가가 갱신되면 주가가 달라진 회사의 화면은 다시 만듭니다.
 
 ## 결과 메일
 
@@ -67,6 +67,21 @@ DART 하루 한도(hub 가 셈, 기본 18,000회)가 100회 미만으로 남으�
 - `review.py`: 주석의 숫자(감가상각비, 1년 내 만기, 영업권, 신종자본증권, 희석 주식, 보증, 피소, 일회성 손익)로 다시 계산해 "유지·주의·재검토·판단 불가"를 판정 옆에 보여 줍니다. 판정은 바꾸지 않고 `review_history` 에 따로 기록합니다. `make review C="007340"` 또는 `C=--buy`. LLM 사용 한도를 씁니다.
 
 필요한 항목은 `market-data-hub` 가 저장해 둔 공시에서 읽습니다. 읽는 항목이 늘면 `make reparse` (내려받기 없음). 순차입금은 장기 투자증권을 빼지 않으며, 차입금 계정을 알 수 없는 회사는 비워 둡니다.
+
+## 배당과 외국인 매매
+
+`analyze.py` 다음에 `dividend.py` 가 회사마다 계산하고, 화면은 따로 있습니다. 기준은 [docs/dividend_basis.md](docs/dividend_basis.md) 와 `dividend_rules.json`. BUY·SELL 판정은 바꾸지 않습니다.
+
+| 화면 | 내용 |
+|---|---|
+| `dividend_safety.html` | 배당성향·이자보상배율·감소 이력으로 본 안전성 |
+| `dividend_stocks.html` | Kanchi 방식의 배당주 선별과 참고 목록 |
+| `dividend_watch.html` | 보유 중 다시 따져볼 곳(정상·주의·재검토)과 상태 변화. 보유 종목은 `data/holdings.txt` |
+| `dividend_timing.html` | 수익률이 5년 평균보다 0.5%p 이상 높은 곳 |
+| `foreign.html` | 외국인 연속 매매와 매수·매도 검토 (강도·거래량·기관·추세·기업 상태, [docs/foreign_flow.md](docs/foreign_flow.md)) |
+| `search.html` | 선택 상자 31개로 거르는 종목 검색. 값마다 설명이 있고 고른 상태가 주소에 남음 |
+
+주당 배당 이력은 market-data-hub 가 받아 보관합니다 (`yahoo_dividend`).
 
 ## 대상 종목
 

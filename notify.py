@@ -24,6 +24,7 @@ from email.message import EmailMessage
 from html import escape
 from pathlib import Path
 
+import dividend
 import llm
 
 ROOT = Path(__file__).resolve().parent
@@ -133,6 +134,32 @@ def llm_state(since):
     return out
 
 
+def dividend_state(since):
+    """[(item, [lines])] about dividend monitoring changes recorded in the run that started at "since"."""
+    if not DB.exists():
+        return []
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    try:
+        rows = db.execute(
+            "SELECT s.recorded_at, s.code, c.name, s.state, s.reasons FROM dividend_state s JOIN company c USING(code) "
+            "WHERE s.recorded_at > (SELECT MIN(recorded_at) FROM dividend_state WHERE code=s.code) ORDER BY s.state, s.code"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        db.close()
+    held = set(dividend.holdings())
+    names = {"REVIEW": "재검토", "WARN": "주의", "OK": "정상"}
+    found = [r for r in rows if datetime.fromisoformat(r[0]).replace(tzinfo=None) >= since - timedelta(minutes=1)]
+    found.sort(key=lambda r: (r[1] not in held, ["REVIEW", "WARN", "OK"].index(r[3])))
+    lines = [
+        f"{'[보유] ' if code in held else ''}{name} ({code}) → {names[state]}: {'; '.join(json.loads(reasons)) or '-'}"
+        for _, code, name, state, reasons in found
+    ]
+    more = [f"... 외 {len(lines) - 30}건 (화면의 배당 감시 참고)"] if len(lines) > 30 else []
+    return [(f"상태 변화 {len(lines)}건", lines[:30] + more or ["없음"])]
+
+
 def summary(log):
     """The lines of the run log that say what happened."""
     out = []
@@ -176,6 +203,7 @@ def message(status, seconds, log, config):
         run.append(("화면", [config["FINSTAT_SITE_URL"]]))
     sections = [
         ("실행 결과", run), ("주석 처리 (LLM 사용량)", llm_state(finished - timedelta(seconds=seconds))),
+        ("배당 감시", dividend_state(finished - timedelta(seconds=seconds))),
         ("자료 상태", stored_state()), ("실행 환경", system_info()),
     ]
     mail = EmailMessage()

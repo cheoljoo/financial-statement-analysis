@@ -1,0 +1,40 @@
+{
+  "_설명": "배당 판단 기준. 기존 BUY/SELL 판정과 따로 쓴다. 뜻과 근거는 docs/dividend_basis.md",
+  "yield": {
+    "min": 3.5,
+    "trap": 8
+  },
+  "payout_ni": {
+    "pass": 70,
+    "fail": 85
+  },
+  "payout_fcf": {
+    "pass": 80,
+    "fail": 100
+  },
+  "coverage": {
+    "pass": 3,
+    "fail": 2.5
+  },
+  "cut_tolerance": 0.05,
+  "history_years": 5,
+  "net_debt_rising_periods": 3,
+  "special": {
+    "multiple": 2,
+    "annual_multiple": 3
+  },
+  "timing": {
+    "alpha_pp": 0.5,
+    "months": 60,
+    "min_months": 54
+  },
+  "growth": {
+    "div_cagr_3y": 12,
+    "min_yield": 1.5,
+    "rsi": 40
+  },
+  "value": {
+    "per": 20,
+    "pbr": 2,
+    "div_cagr_3y": 5
+  }}

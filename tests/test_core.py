@@ -187,6 +187,7 @@ class DartBudgetMainTests(unittest.TestCase):
             (collect, "Hub", lambda project: None),
             (collect, "collect_financials", financials_step),
             (collect, "collect_price", lambda *a: None),
+            (collect, "collect_extra", lambda *a: None),
             (collect, "collect_kr_events", lambda *a: None),
             (collect, "collect_us_events", lambda *a: None),
             (collect.financials, "dart_remaining", lambda hub: self.left),

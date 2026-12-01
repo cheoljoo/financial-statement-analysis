@@ -14,6 +14,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import dividend
+import flow
+
 HUB_DIR = Path(os.environ.get("MARKET_DATA_HUB_DIR", Path.home() / "market-data-hub"))
 sys.path.insert(0, str(HUB_DIR))
 try:
@@ -330,6 +333,61 @@ def reparse(db, hub, universe, only=None):
     return count
 
 
+DIVIDEND_AGE = dt.timedelta(days=3)
+INVESTOR_DAYS = 120
+GIVE_UP_AFTER = 20  # this many dividend downloads failing in a row: yahoo is refusing, ask again next run
+
+
+def collect_extra(db, hub, universe, only=None):
+    """Dividend history (downloaded by the hub), foreign investor flows and the sector (both already in the hub)."""
+    columns = [row[1] for row in db.execute("PRAGMA table_info(investor)")]
+    if columns and "usual" not in columns:  # the table is rebuilt from the hub below
+        db.execute("DROP TABLE investor")
+    db.executescript(dividend.TABLES + flow.TABLES)
+    since = (dt.date.today() - dt.timedelta(days=INVESTOR_DAYS)).isoformat()
+    baseline = (dt.date.today() - dt.timedelta(days=INVESTOR_DAYS + 60)).isoformat()  # trading value before the first flow
+    failures = 0
+    for market in ("KR", "US"):
+        for code, *_ in universe[market]:
+            if only and code not in only:
+                continue
+            if failures < GIVE_UP_AFTER:
+                try:
+                    result = hub.dividends(market, code, max_age=DIVIDEND_AGE)
+                    db.execute("DELETE FROM dividend WHERE code=?", (code,))
+                    db.executemany("INSERT INTO dividend VALUES(?,?,?)", [(code, r["date"], r["amount"]) for r in result.rows if "amount" in r])
+                    db.execute("INSERT OR REPLACE INTO dividend_status VALUES(?,?,?,?)",
+                               (code, int(not result.stale), result.fetched_at, "갱신 실패, 이전 자료" if result.stale else ""))
+                    failures = failures + 1 if result.stale else 0
+                except Exception as error:  # what was read before stays
+                    failures += 1
+                    db.execute("INSERT OR REPLACE INTO dividend_status VALUES(?,0,NULL,?)", (code, type(error).__name__))
+                    print(f"{code} 배당 이력 수집 실패: {type(error).__name__}", file=sys.stderr)
+            if market == "KR":
+                flows = hub.get("stock_index", f"investor:KR:{code}", start=since)
+                ownership = hub.get("stock_index", f"foreign_ownership:KR:{code}", start=since)
+                bars = hub.get("yahoo", f"KR:{code}", start=baseline)
+                if flows and max(flows) not in bars:  # the trading value of the latest day is needed too
+                    try:
+                        hub.price("KR", code)
+                        bars = hub.get("yahoo", f"KR:{code}", start=baseline)
+                    except Exception as error:  # the strength of that streak stays unknown
+                        print(f"{code} 거래대금용 주가 수집 실패: {type(error).__name__}", file=sys.stderr)
+                db.execute("DELETE FROM investor WHERE code=?", (code,))
+                traded = {d: v["close"] * v["volume"] for d, v in bars.items() if v.get("close") and v.get("volume")}
+                usual = flow.usual_trading(traded)
+                db.executemany("INSERT INTO investor VALUES(?,?,?,?,?,?,?)", [
+                    (code, d, v.get("foreign"), v.get("institution"), ownership.get(d, {}).get("foreign_ratio"),
+                     traded.get(d), usual.get(d)) for d, v in flows.items()])
+            else:
+                found = hub.con.execute("SELECT sector FROM security WHERE market='US' AND code=? AND sector<>'' LIMIT 1", (code,)).fetchone()
+                if found:
+                    db.execute("INSERT OR REPLACE INTO sector VALUES(?,?)", (code, found[0]))
+            db.commit()
+    if failures >= GIVE_UP_AFTER:
+        print("배당 이력 수집을 중단함: 연속 실패 (다음 실행에서 다시)", file=sys.stderr)
+
+
 def collect_price(db, hub, code, market, max_age):
     result = hub.price(market, code, max_age=max_age)
     # price: dividend-adjusted, for trend metrics; close_raw: the traded close (split-adjusted only), for display
@@ -375,6 +433,7 @@ def main():
     hub = Hub(PROJECT)
     zero = dt.timedelta(0)
     price_age, filing_age = (zero, zero) if args.refresh else (PRICE_AGE, FILING_AGE)
+    collect_extra(db, hub, universe, args.only)
     changed = None
     if args.changed_only:
         changed = changed_reports(db, hub, universe, dt.date.today(), args.only)
@@ -395,6 +454,10 @@ def main():
                     "event",
                     "problem",
                     "report_seen",
+                    "dividend",
+                    "dividend_status",
+                    "investor",
+                    "sector",
                 ):
                     db.execute(f"DELETE FROM {table} WHERE code=?", (code,))
         db.commit()

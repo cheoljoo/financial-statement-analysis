@@ -18,17 +18,17 @@ LOCK ?= flock -n -E 75 data/cron.lock
 DB := data/finstat.db
 STAMP := data/web.stamp
 # 이 중 하나라도 STAMP 보다 새로우면 분석과 화면 생성을 다시 한다
-INPUTS := $(DB) analyze.py dcf.py quality.py balance.py direction.py signals.py tracking.py notes.py review.py build_web.py universe.json $(wildcard reports/*.json)
+INPUTS := $(DB) analyze.py dcf.py quality.py balance.py direction.py signals.py tracking.py notes.py review.py dividend.py dividend_web.py dividend_rules.json flow.py flow_rules.json search.py build_web.py universe.json $(wildcard data/holdings.txt) $(wildcard reports/*.json)
 COLLECT = $(LOCK) timeout --kill-after=60 $(TIMEOUT) $(UV) run --no-project --with yfinance python collect.py
 WEB = $(MAKE) --no-print-directory web
 
 .DEFAULT_GOAL := help
-.PHONY: help web rebuild changed collect refresh price reparse notes review llm usage update daily mail test lockdir
+.PHONY: help web rebuild changed collect refresh price reparse notes review llm usage flow-test update daily mail test lockdir
 
 help:  ## 이 설명을 보여 줍니다
 	@echo "사용법: make <대상>"
 	@echo
-	@grep -E '^[a-z]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
 	@echo
 	@echo "어떤 때 무엇을:"
 	@echo "  분석·화면 소스(analyze, dcf, quality, balance, direction, signals, tracking, build_web)를 고쳤다 -> make web  (전 회사 화면이 다시 만들어짐)"
@@ -44,6 +44,7 @@ web: lockdir  ## 바뀐 것이 있을 때만 분석하고, 달라진 회사 화�
 
 $(STAMP): $(INPUTS)
 	python3 analyze.py
+	python3 dividend.py
 	python3 build_web.py
 	@touch $@
 
@@ -51,7 +52,7 @@ $(DB):
 	@echo "$(DB) 가 없습니다. 먼저 make collect 를 실행하세요" >&2; exit 1
 
 rebuild: lockdir  ## 변화가 없어도 모든 화면을 처음부터 다시 만듭니다 (내려받기 없음)
-	$(LOCK) sh -c 'python3 analyze.py && python3 build_web.py --all && touch $(STAMP)'
+	$(LOCK) sh -c 'python3 analyze.py && python3 dividend.py && python3 build_web.py --all && touch $(STAMP)'
 
 changed: lockdir  ## 새 보고서가 있는 회사만 받고 화면에 반영합니다
 	$(COLLECT) --changed-only
@@ -81,6 +82,9 @@ review:  ## 주석의 숫자로 다시 평가합니다 (LLM 한도 사용): make
 llm:  ## cron 이 하는 주석 처리를 지금 실행합니다 (agy 한도 사용). 특정 회사: make llm C="005930"
 	$(LOCK) timeout --kill-after=60 $(TIMEOUT) python3 llm.py $(if $(C),read $(C),daily)
 	@$(WEB)
+
+flow-test:  ## 외국인 수급 조건이 과거에 맞았는지 다시 확인합니다 (hub 의 저장분만 사용)
+	@$(UV) run --no-project --with yfinance python flow.py backtest
 
 usage:  ## agy 와 claude 의 남은 사용 한도를 봅니다
 	@python3 llm.py usage
