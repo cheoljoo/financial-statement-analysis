@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""market-data-hub -> finance.db.
+"""market-data-hub -> finstat.db.
 
 Downloads and caching live in ~/market-data-hub (override with MARKET_DATA_HUB_DIR for the code).
 Run: uv run --no-project --with yfinance python collect.py
@@ -28,7 +28,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
-DB = DATA / "finance.db"
+DB = DATA / "finstat.db"
 PROJECT = "financial-statement-analysis"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS company(code TEXT PRIMARY KEY, market TEXT, name TEXT, cyclical INTEGER, collected_at TEXT);
@@ -47,7 +47,6 @@ KR_REPORTS = ("사업보고서", "반기보고서", "분기보고서", "감사�
 US_REPORTS = ("10-K", "10-Q", "10-K/A", "10-Q/A", "20-F", "20-F/A", "40-F", "40-F/A")
 MAX_TRIES = 3  # a report that cannot be read (a filer without US-GAAP figures, for one) is not asked for forever
 SETTLE_DAYS = 2  # the numbers can appear after the filing, so a report this fresh is processed again next time
-REBUILD = DATA / "rebuild_needed"  # tells cron.sh that analyze.py and build_web.py have to run
 UNIVERSE = Path(__file__).parent / "universe.json"
 # a Korean company takes about 30 DART calls; it is started only with this many left, so none is cut off half way
 DART_PER_COMPANY = 100
@@ -349,7 +348,6 @@ def main():
             print(f"{dt.date.today()} 새 보고서 없음")
             return 0
         print(f"{dt.date.today()} 새 보고서: {', '.join(changed)}")
-        REBUILD.touch()
     if not args.only:  # companies that left the universe leave the page
         wanted = {row[0] for market in ("KR", "US") for row in universe[market]}
         for (code,) in db.execute("SELECT code FROM company").fetchall():

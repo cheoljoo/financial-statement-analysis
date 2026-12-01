@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compute ratios, scores, verification checks and a rule-based class for every company in finance.db.
+"""Compute ratios, scores, verification checks and a rule-based class for every company in finstat.db.
 
 Run: python3 analyze.py
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 import dcf
 import quality
 
-DB = Path(__file__).resolve().parent / "data" / "finance.db"
+DB = Path(__file__).resolve().parent / "data" / "finstat.db"
 LABELS = {
     "BUY": "살 만한 후보",
     "WATCH": "눈여겨볼 종목",

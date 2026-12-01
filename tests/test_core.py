@@ -182,8 +182,7 @@ class DartBudgetMainTests(unittest.TestCase):
         (self.dir / "universe.json").write_text(json.dumps(universe))
         for target, name, value in (
             (collect, "DATA", self.dir),
-            (collect, "DB", self.dir / "finance.db"),
-            (collect, "REBUILD", self.dir / "rebuild"),
+            (collect, "DB", self.dir / "finstat.db"),
             (collect, "UNIVERSE", self.dir / "universe.json"),
             (collect, "Hub", lambda project: None),
             (collect, "collect_financials", financials_step),
@@ -212,7 +211,7 @@ class DartBudgetMainTests(unittest.TestCase):
             mock.patch("sys.stdout"),
         ):
             self.assertEqual(collect.main(), 0)
-        db = sqlite3.connect(self.dir / "finance.db")
+        db = sqlite3.connect(self.dir / "finstat.db")
         self.addCleanup(db.close)
         return db
 
@@ -230,7 +229,7 @@ class DartBudgetMainTests(unittest.TestCase):
         self.assertEqual(self.codes(db, "report_seen"), ["000001", "000002", "AAA"])
 
     def test_running_out_in_the_middle_of_a_company_keeps_what_it_had(self):
-        db = sqlite3.connect(self.dir / "finance.db")
+        db = sqlite3.connect(self.dir / "finstat.db")
         db.executescript(collect.SCHEMA)
         db.execute("INSERT INTO company(code) VALUES('000001')")
         db.execute("INSERT INTO financial VALUES('000001','FY','2025-12-31','revenue',1.0,'old')")

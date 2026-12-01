@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Render finance.db into static pages under reports/finance_web (served as /finance/).
+"""Render finstat.db into static pages under reports/finance_web (served as /finance/).
 
-Run: python3 build_web.py
+Run: python3 build_web.py          rewrite only the company pages whose data or code changed
+     python3 build_web.py --all    render every page again
 """
 
+import hashlib
 import json
-import shutil
 import sqlite3
 import sys
 from bisect import bisect_right
@@ -511,7 +512,7 @@ def company_page(db, row):
     sources = sorted(
         {s for (s,) in db.execute("SELECT DISTINCT source FROM financial WHERE code=?", (code,))}
     )
-    body += f"<p class=note>재무: {escape(', '.join(sources))} · 주가·시가총액: Yahoo Finance(yfinance, 비공식) · 수집일 {escape(row['collected_at'])}</p>"
+    body += f"<p class=note>재무: {escape(', '.join(sources))} · 주가·시가총액: Yahoo Finance(yfinance, 비공식) · 이 화면을 만든 자료의 수집일 {escape(row['collected_at'])}</p>"
     return page(f"{name} ({code})", body, depth="../")
 
 
@@ -843,22 +844,83 @@ NOT_DONE = [
 GUIDE.extend(quality.GUIDE)
 
 
-def main():
+# a change in any of these renders every company page again
+CODE_FILES = ("build_web.py", "analyze.py", "dcf.py", "quality.py")
+# what company_page reads besides the company and analysis row
+PAGE_QUERIES = (
+    "SELECT * FROM financial WHERE code=? ORDER BY period_type, period_end, metric",
+    "SELECT date, close FROM close_raw WHERE code=? ORDER BY date",
+    "SELECT date, kind, title, url FROM event WHERE code=? ORDER BY date, kind, title, url",
+)
+
+
+def code_hash():
+    return hashlib.sha256(b"".join((REPO / name).read_bytes() for name in CODE_FILES)).hexdigest()
+
+
+def page_hash(db, row, code_version):
+    """Fingerprint of everything a company page is made from.
+
+    collected_at is left out: it changes on every collection even when nothing else does.
+    """
+    digest = hashlib.sha256(code_version.encode())
+    digest.update(repr([(k, row[k]) for k in row.keys() if k != "collected_at"]).encode())  # noqa: SIM118
+    for query in PAGE_QUERIES:
+        digest.update(repr([tuple(r) for r in db.execute(query, (row["code"],))]).encode())
+    return digest.hexdigest()
+
+
+def write_page(path, html):
+    """Replace the file in one step (the web server reads it), and only when the content differs."""
+    if path.exists() and path.read_text(encoding="utf-8") == html:
+        return False
+    new = path.with_name(path.name + ".new")
+    new.write_text(html, encoding="utf-8")
+    new.replace(path)
+    return True
+
+
+def build_companies(db, rows, everything=False):
+    """Render the company pages that are missing or out of date; returns how many."""
+    db.execute("CREATE TABLE IF NOT EXISTS page(code TEXT PRIMARY KEY, hash TEXT)")
+    folder = OUT / "c"
+    folder.mkdir(parents=True, exist_ok=True)
+    built = dict(db.execute("SELECT code, hash FROM page").fetchall())
+    version, rendered = code_hash(), 0
+    for row in rows:
+        path = folder / f"{row['code']}.html"
+        found = page_hash(db, row, version)
+        if not everything and built.get(row["code"]) == found and path.exists():
+            continue
+        write_page(path, company_page(db, row))
+        db.execute("INSERT OR REPLACE INTO page VALUES(?,?)", (row["code"], found))
+        rendered += 1
+    wanted = {row["code"] for row in rows}
+    for path in folder.glob("*.html"):
+        if path.stem not in wanted:
+            path.unlink()
+            db.execute("DELETE FROM page WHERE code=?", (path.stem,))
+    db.commit()
+    return rendered
+
+
+def main(argv=None):
+    everything = "--all" in (sys.argv[1:] if argv is None else argv)
     if not DB.exists():
         print(f"no database: {DB} (run collect.py and analyze.py first)", file=sys.stderr)
         return 1
     db = sqlite3.connect(DB)
     db.row_factory = sqlite3.Row
     rows = db.execute("SELECT * FROM company JOIN analysis USING(code)").fetchall()
-    shutil.rmtree(OUT, ignore_errors=True)
-    (OUT / "c").mkdir(parents=True)
-    for row in rows:
-        (OUT / "c" / f"{row['code']}.html").write_text(company_page(db, row), encoding="utf-8")
+    rendered = build_companies(db, rows, everything)
     groups = load_groups()
-    (OUT / "index.html").write_text(index_page(db, rows, groups), encoding="utf-8")
+    write_page(OUT / "index.html", index_page(db, rows, groups))
     pages = group_pages(rows, groups)
     for filename, html in pages.items():
-        (OUT / filename).write_text(html, encoding="utf-8")
+        write_page(OUT / filename, html)
+    for _, filename in GROUPS:
+        if filename not in pages:
+            (OUT / filename).unlink(missing_ok=True)
 
     guide = "<h2>지표</h2>" + table(
         ["지표", "계산", "무엇을 알려주나", "해석과 함정"],
@@ -871,7 +933,7 @@ def main():
         ["판정", "조건"], [tr([td(escape(a)), td(escape(b), "w")]) for a, b in RULES]
     )
     guide += "<h2>읽는 순서</h2><ol><li>위험 신호(감사의견, 적자, 현금 유출)부터 확인</li><li>3년 추세: 매출과 영업이익의 방향</li><li>최근 분기: 방향이 바뀌었는가</li><li>이익의 질: 현금이 따라오는가</li><li>마지막에 가격(PER·PBR)과 주가 추세</li></ol><p class=note>기준값은 단순화한 것이며 과거 데이터로 검증(백테스트)하지 않았습니다.</p>"
-    (OUT / "guide.html").write_text(page("지표 읽는 법", guide), encoding="utf-8")
+    write_page(OUT / "guide.html", page("지표 읽는 법", guide))
 
     features = (
         "<p>저장소의 <b>방식과 아이디어를 참조해 새로 작성</b>했습니다. 해당 저장소의 코드를 복사하거나 설치해 쓰지 않았습니다.</p>"
@@ -883,7 +945,7 @@ def main():
         + "".join(f"<li>{escape(t)}</li>" for t in NOT_DONE)
         + "</ul>"
     )
-    (OUT / "features.html").write_text(page("기능과 참조 저장소", features), encoding="utf-8")
+    write_page(OUT / "features.html", page("기능과 참조 저장소", features))
 
     total, failed = 0, []
     for row in rows:
@@ -901,8 +963,8 @@ def main():
         ]
     body = f"<p>검산 {total}건 중 불일치 <b>{len(failed)}</b>건. 불일치는 대개 이후 보고서에서 과거 값을 다시 작성(정정, 중단사업 분리)한 경우로 보이지만 개별 확인은 하지 않았습니다. 검산은 매출·영업이익의 분기 합과 재무상태표 등식만 봅니다. 현금흐름·설비투자 등은 검산하지 않으므로 중요한 숫자는 원문과 대조하세요.</p>"
     body += table(["종목", "불일치 항목"], failed)
-    (OUT / "checks.html").write_text(page("검산", body), encoding="utf-8")
-    print(f"{len(rows) + len(pages) + 4} pages -> {OUT}")
+    write_page(OUT / "checks.html", page("검산", body))
+    print(f"회사 화면 {len(rows)}개 중 {rendered}개 생성, {len(rows) - rendered}개는 변화 없음 -> {OUT}")
     return 0
 
 

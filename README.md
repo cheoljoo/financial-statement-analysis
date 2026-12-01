@@ -8,7 +8,7 @@ DART와 SEC EDGAR의 재무제표를 수집해 주요 재무비율을 계산하�
 
 주가만 갱신: `uv run --no-project --with yfinance python ./collect.py --price-only` 후 `analyze.py`, `build_web.py`. 화면의 주가는 `close_raw`(실제 종가, 분할 반영), 추세 지표는 `price`(배당 조정)를 씁니다.
 
-Korean (DART) and US (SEC EDGAR) company financials -> SQLite (`data/finance.db`) -> static pages (`reports/finance_web`).
+Korean (DART) and US (SEC EDGAR) company financials -> SQLite (`data/finstat.db`) -> static pages (`reports/finance_web`).
 
 ```bash
 source ~/.config/trading-skills/keys.env   # DART_API_KEY, EDGAR_IDENTITY
@@ -16,9 +16,31 @@ source ~/.config/trading-skills/keys.env   # DART_API_KEY, EDGAR_IDENTITY
 python3 -m unittest discover -s tests
 ```
 
+## Makefile
+
+`make` 를 실행하면 대상과 설명이 나옵니다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `make web` | 바뀐 것이 있을 때만 분석하고, 달라진 회사 화면만 생성 |
+| `make rebuild` | 모든 화면을 다시 생성 |
+| `make changed` | 새 보고서가 있는 회사만 수집 |
+| `make collect` / `make refresh` | 전 회사 수집 / 새로 내려받기 |
+| `make price` | 주가·시가총액만 |
+| `make update` / `make daily` | update.sh / cron.sh |
+| `make test` | 테스트 |
+
+DB: 외부 원자료는 `market-data-hub` 의 `hub.db`, 이 프로젝트의 자료와 계산 결과는 `data/finstat.db`.
+
+회사 화면은 `finstat.db` 의 `page` 표에 입력 자료와 소스(`build_web.py`, `analyze.py`, `dcf.py`, `quality.py`)의 지문을 저장해 두고, 같으면 다시 만들지 않습니다. 소스를 고치면 모든 회사 화면을 다시 만듭니다. 주가가 갱신되면 주가가 달라진 회사의 화면은 다시 만듭니다.
+
+## 결과 메일
+
+`cron.sh` 는 끝날 때마다(성공·실패·시간 초과·건너뜀) `notify.py` 로 Gmail 을 보냅니다. 본문은 실행 결과, 자료 상태(회사 수, 주가 기준일, 수집 문제), 실행 환경(호스트, IP, git, 계정)이고 로그를 첨부합니다. 주소와 비밀번호는 저장소에 두지 않고 `MAIL_ENV_FILE`(기본 `~/code/me/candle/.env`)의 `GMAIL_SENDER`, `GMAIL_APP_PASSWORD` 를 읽습니다. 받는 사람은 `FINSTAT_MAIL_TO`(없으면 보내는 주소), 보내지 않으려면 `NO_MAIL=1`. 마지막 결과 다시 보내기: `make mail`.
+
 ## cron
 
-`./cron.sh` (매일 06:00) 는 DART·SEC 공시 목록을 확인해 새 보고서가 있는 회사만 재무·공시를 다시 받습니다. 그때는 전 회사 주가도 갱신하고 화면을 다시 만듭니다. 새 보고서가 없으면 아무것도 바꾸지 않으므로 **화면의 주가는 마지막으로 처리한 날의 것**입니다. 시장 폭·상승 비율 보고서는 `update.sh` 만 갱신합니다. 처리한 보고서는 `finance.db` 의 `report_seen` 에 기록하며, 접수 2일 이내 보고서는 수치가 늦게 올라올 수 있어 다음 날 한 번 더 처리합니다. 로그: `data/cron.log`.
+`./cron.sh` (매일 06:00) 는 DART·SEC 공시 목록을 확인해 새 보고서가 있는 회사만 재무·공시를 다시 받습니다. 그때는 전 회사 주가도 갱신합니다. 분석과 화면은 자료나 분석·화면 소스가 바뀌었을 때만 다시 만들며, 전체 실행은 4시간(`TIMEOUT`)에서 중단합니다. 새 보고서가 없으면 자료는 바꾸지 않으므로 **화면의 주가는 마지막으로 처리한 날의 것**입니다. 시장 폭·상승 비율 보고서는 `update.sh` 만 갱신합니다. 처리한 보고서는 `finstat.db` 의 `report_seen` 에 기록하며, 접수 2일 이내 보고서는 수치가 늦게 올라올 수 있어 다음 날 한 번 더 처리합니다. 로그: `data/cron.log`.
 
 DART 하루 한도(hub 가 셈, 기본 18,000회)가 100회 미만으로 남으면 그 뒤의 한국 회사는 이전 자료를 그대로 두고 다음 실행에서 처리합니다. 미국(SEC)은 계속 처리합니다.
 

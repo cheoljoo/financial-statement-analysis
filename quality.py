@@ -4,7 +4,7 @@ DuPont, efficiency and PEG: us-stock-analysis/references/financial-metrics.md.
 Profit not backed by cash and mid-cycle earnings: us-undervalued-growth-screener (FCF and earnings quality, cyclicals).
 Quarterly growth and acceleration: canslim-screener (C). Relative strength: canslim-screener (L, 3/6/12 months),
 here as a rank within the market. Trend template: vcp-screener (Minervini, 7 conditions).
-Everything uses what finance.db already holds. None of it changes the verdict (BUY, SELL, ...).
+Everything uses what finstat.db already holds. None of it changes the verdict (BUY, SELL, ...).
 """
 
 import json

@@ -14,5 +14,4 @@ if [ -d "$SKILLS" ]; then
 fi
 
 uv run --no-project --with yfinance python collect.py "$@"
-python3 analyze.py
-python3 build_web.py
+make --no-print-directory web   # 바뀐 것이 있을 때만 분석·화면 생성 (make update 에서는 LOCK= 가 넘어온다)
