@@ -9,6 +9,7 @@ import hashlib
 import json
 import sqlite3
 import sys
+import urllib.parse
 from bisect import bisect_right
 from datetime import date
 from html import escape
@@ -64,12 +65,21 @@ const f=()=>{const q=document.getElementById('q');if(!q)return;const k=document.
 </script>"""
 
 
+# 탭 아이콘: 막대 그래프와 오르는 선. 파일 없이 화면에 넣어 /finance/ 아래 어느 깊이에서도 보인다
+ICON = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='#1f4e8c'/>"
+    "<path d='M6 20h4v7H6zM14 17h4v10h-4zM22 13h4v14h-4z' fill='#9cc3f0'/>"
+    "<path d='M5 15l8-6 5 3 8-7' fill='none' stroke='#fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/></svg>"
+)
+ICON_LINK = f"<link rel=icon type='image/svg+xml' href=\"data:image/svg+xml,{urllib.parse.quote(ICON)}\">"
+
+
 def page(title, body, depth=""):
     links = "".join(f"<a href='{depth}{file}'>{escape(name)}</a>" for name, file in GROUPS)
     nav = f"<nav><a href='/'>홈</a><a href='{depth}index.html'>요약</a>{links}<a href='{depth}guide.html'>지표 읽는 법</a><a href='{depth}features.html'>기능과 참조 저장소</a><a href='{depth}checks.html'>검산</a></nav>"
     return (
         f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-        f"<title>{escape(title)}</title><style>{STYLE}</style>{nav}<h1>{escape(title)}</h1>{body}"
+        f"<title>{escape(title)}</title>{ICON_LINK}<style>{STYLE}</style>{nav}<h1>{escape(title)}</h1>{body}"
         "<p class=note>규칙에 따라 기계적으로 계산한 결과이며 투자 권유가 아닙니다. 매수·매도 전에 공시 원문을 확인하세요.</p>"
         + SCRIPT
     )
