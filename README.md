@@ -27,12 +27,13 @@ python3 -m unittest discover -s tests
 | `make changed` | 새 보고서가 있는 회사만 수집 |
 | `make collect` / `make refresh` | 전 회사 수집 / 새로 내려받기 |
 | `make price` | 주가·시가총액만 |
+| `make reparse` | 저장된 공시를 다시 해석 |
 | `make update` / `make daily` | update.sh / cron.sh |
 | `make test` | 테스트 |
 
 DB: 외부 원자료는 `market-data-hub` 의 `hub.db`, 이 프로젝트의 자료와 계산 결과는 `data/finstat.db`.
 
-회사 화면은 `finstat.db` 의 `page` 표에 입력 자료와 소스(`build_web.py`, `analyze.py`, `dcf.py`, `quality.py`)의 지문을 저장해 두고, 같으면 다시 만들지 않습니다. 소스를 고치면 모든 회사 화면을 다시 만듭니다. 주가가 갱신되면 주가가 달라진 회사의 화면은 다시 만듭니다.
+회사 화면은 `finstat.db` 의 `page` 표에 입력 자료와 소스(`build_web.py`, `analyze.py`, `dcf.py`, `quality.py`, `balance.py`, `direction.py`, `signals.py`, `tracking.py`, `notes.py`)의 지문을 저장해 두고, 같으면 다시 만들지 않습니다. 소스를 고치면 모든 회사 화면을 다시 만듭니다. 주가가 갱신되면 주가가 달라진 회사의 화면은 다시 만듭니다.
 
 ## 결과 메일
 
@@ -51,6 +52,18 @@ DART 하루 한도(hub 가 셈, 기본 18,000회)가 100회 미만으로 남으�
 ## 추가 분석
 
 `quality.py`: 듀폰 분해, 발생액 비율, 매출채권·재고 일수, 당좌비율, 영업이익률 변화, 분기 성장 가속, PEG, 정상화 PER(3년 평균이익), 시장 안 순위, 상대강도, 추세 조건 7개. `claude-trading-skills` 의 방식을 참조해 새로 작성했으며 판정에는 쓰지 않습니다.
+
+## 빚과 현금, 추세, 매도 신호
+
+- `balance.py`: 순차입금, EV/영업이익, 이자보상배율, ROIC, 매출총이익률·판관비율, 연도별 비율, 현금흐름 유형, 배당·자사주.
+- `direction.py`: 수익성 추세(8개 분기), 이익 서프라이즈, 12-1개월 수익률, 그래프. 근거는 `docs/trend_analysis.md`.
+- `signals.py`: 매도 신호(점검·경계·매도 검토)와 가격 기준선. 예상주가는 계산하지 않습니다.
+
+- `tracking.py`: 판정과 매도 신호가 바뀐 시점을 `verdict_history` 에 쌓습니다 (2026-12-01 부터, 지우지 않음). 근거와 검증 방법은 `docs/analysis_basis.md`.
+
+- `notes.py`: 주석을 LLM 으로 읽고 원문에서 확인된 것만 회사 화면 "주석 점검"에 보여 줍니다. 자동 실행하지 않습니다. `make notes C="161890 AAPL"`. LLM 사용 한도를 씁니다.
+
+필요한 항목은 `market-data-hub` 가 저장해 둔 공시에서 읽습니다. 읽는 항목이 늘면 `make reparse` (내려받기 없음). 순차입금은 장기 투자증권을 빼지 않으며, 차입금 계정을 알 수 없는 회사는 비워 둡니다.
 
 ## 대상 종목
 

@@ -306,6 +306,30 @@ def collect_financials(db, hub, code, market, max_age):
     report_stale(db, code, "재무", result)
 
 
+def reparse(db, hub, universe, only=None):
+    """Replace each company's statement values with what the hub reads from the filings it already has."""
+    count = 0
+    for market in ("KR", "US"):
+        for code, name, *_ in universe[market]:
+            if only and code not in only:
+                continue
+            if not db.execute("SELECT 1 FROM financial WHERE code=?", (code,)).fetchone():
+                continue
+            try:
+                rows = hub.reparse_financials(market, code).rows
+            except Exception as error:  # the old values stay
+                print(f"{code} {name}: {error if isinstance(error, RuntimeError) else type(error).__name__}", file=sys.stderr)
+                continue
+            db.execute("DELETE FROM financial WHERE code=?", (code,))
+            db.executemany(
+                "INSERT OR REPLACE INTO financial VALUES(?,?,?,?,?,?)",
+                [(code, r["period_type"], r["period_end"], r["metric"], r["value"], r["basis"]) for r in rows],
+            )
+            db.commit()
+            count += 1
+    return count
+
+
 def collect_price(db, hub, code, market, max_age):
     result = hub.price(market, code, max_age=max_age)
     # price: dividend-adjusted, for trend metrics; close_raw: the traded close (split-adjusted only), for display
@@ -333,8 +357,18 @@ def main():
         action="store_true",
         help="process only when a company has a new report; then update everyone's price",
     )
+    parser.add_argument(
+        "--reparse",
+        action="store_true",
+        help="read the stored filings again after market-data-hub takes more items from them (no download)",
+    )
     args = parser.parse_args()
     universe = json.loads(UNIVERSE.read_text(encoding="utf-8"))
+    if args.reparse:
+        db = sqlite3.connect(DB)
+        count = reparse(db, Hub(PROJECT), universe, args.only)
+        print(f"다시 해석한 회사 {count}곳")
+        return 0
     DATA.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB)
     db.executescript(SCHEMA)

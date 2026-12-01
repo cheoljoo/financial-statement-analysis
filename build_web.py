@@ -14,7 +14,12 @@ from datetime import date
 from html import escape
 from pathlib import Path
 
+import balance
+import direction
+import notes
 import quality
+import signals
+import tracking
 from analyze import DB, LABELS, series, year_ago
 from dcf import ASSUMPTIONS, IMPLIED_LIMITS
 
@@ -42,7 +47,8 @@ table{border-collapse:collapse;display:block;overflow-x:auto;margin:.5em 0}td,th
 td.n{text-align:right}td.w{white-space:normal;min-width:18em}th{background:#f4f4f4;cursor:pointer}nav a{margin-right:1em}
 .BUY{background:#e5f5e5}.WATCH{background:#fff6da}.SELL{background:#ffe9dc}.AVOID{background:#fbdede}.note{color:#666;font-size:13px}
 input,select{font:inherit;padding:.2em}summary{cursor:pointer;font-size:19px;font-weight:bold;margin:.6em 0}
-.scroll{max-height:75vh;overflow:auto}.scroll table{display:table;overflow:visible}.scroll th{position:sticky;top:0}nav{line-height:2}svg text{font-size:11px}svg text.quote{paint-order:stroke;stroke:#fff;stroke-width:3px}@media(prefers-color-scheme:dark){body{background:#181818;color:#ddd}th{background:#2a2a2a}
+:root{--s1:#257de0;--s2:#f47230;--s3:#00b894;--ref:#777}
+.scroll{max-height:75vh;overflow:auto}.scroll table{display:table;overflow:visible}.scroll th{position:sticky;top:0}nav{line-height:2}svg text{font-size:11px}svg text.quote{paint-order:stroke;stroke:#fff;stroke-width:3px}@media(prefers-color-scheme:dark){:root{--s1:#338ced;--s2:#e76624;--s3:#00a888;--ref:#aaa}body{background:#181818;color:#ddd}th{background:#2a2a2a}
 .BUY{background:#17351b}.WATCH{background:#3a3213}.SELL{background:#44281a}.AVOID{background:#451b1b}svg text{fill:#ddd}svg text.quote{stroke:#181818}.note{color:#999}a{color:#8ab4f8}}"""
 
 SCRIPT = """<script>
@@ -320,6 +326,28 @@ def dcf_section(m, market, price):
     )
 
 
+def history_section(db, code, market):
+    """When the verdict and sell signals changed, as recorded from the start of the record."""
+    rows = []
+    for at, initial, rules_changed, label, shown, price_date, close in tracking.history(db, code):
+        note = "기록 시작 (그 전부터였을 수 있음)" if initial else "판정 규칙이 바뀐 때" if rules_changed else ""
+        rows.append(
+            tr([
+                td(at[:10]),
+                td(LABELS.get(label, "대상에서 빠짐")),
+                td(escape(", ".join(json.loads(shown))) or "없음", "w"),
+                td(price_date or "-"),
+                price_text(close, market),
+                td(note),
+            ])
+        )
+    if not rows:
+        return ""
+    return "<h2>판정·신호 기록</h2>" + table(["기록일", "판정", "나타난 매도 신호", "주가 기준일", "주가", "비고"], rows) + (
+        "<p class=note>판정이나 매도 신호가 바뀐 날만 남깁니다. 분석을 실행한 날 기준이므로 실제 변화보다 늦을 수 있습니다.</p>"
+    )
+
+
 def company_page(db, row):
     code, market, name = row["code"], row["market"], row["name"]
     m, reasons, warns = (
@@ -474,7 +502,12 @@ def company_page(db, row):
         "실적 발표는 분기 말보다 1~3개월 뒤이므로, 그 날의 주가에는 해당 실적이 아직 알려지기 전입니다.</p>"
     )
 
+    body += signals.section(m, market, current[1] if current else None)
+    body += history_section(db, code, market)
+    body += direction.section(db, code, m, market)
+    body += balance.section(m.get("balance"), market)
     body += dcf_section(m, market, current[1] if current else None)
+    body += notes.section(db, code)
     body += quality.section(m, bool(row["cyclical"]))
 
     events = db.execute(
@@ -792,6 +825,10 @@ RULES = [
 ]
 
 FEATURES = [
+    ("주석 점검 (LLM, 일부 회사)", "-", "사업보고서·10-K 의 감사보고서와 주석을 읽고, 원문에서 확인된 인용만 표시"),
+    ("순차입금·현금흐름 유형·ROIC", "-", "저장된 공시의 차입금·현금·투자·재무 현금흐름으로 계산"),
+    ("추세와 방향 (그래프)", "논문 (docs/trend_analysis.md)", "수익성 8개 분기 추세, 이익 서프라이즈, 12-1개월 수익률, 이동평균·회귀선"),
+    ("매도 신호 점검", "-", "점검·경계·매도 검토 3단계의 고정 규칙과 가격 기준선"),
     (
         "DCF와 역산 DCF",
         "dexter-with-korea, ai-equity-research-agent",
@@ -842,15 +879,22 @@ NOT_DONE = [
 
 
 GUIDE.extend(quality.GUIDE)
+GUIDE.extend(balance.GUIDE)
+GUIDE.extend(direction.GUIDE)
+GUIDE.extend(signals.GUIDE)
 
 
 # a change in any of these renders every company page again
-CODE_FILES = ("build_web.py", "analyze.py", "dcf.py", "quality.py")
+CODE_FILES = ("build_web.py", "analyze.py", "dcf.py", "quality.py", "balance.py", "direction.py", "signals.py", "tracking.py", "notes.py")
 # what company_page reads besides the company and analysis row
 PAGE_QUERIES = (
     "SELECT * FROM financial WHERE code=? ORDER BY period_type, period_end, metric",
     "SELECT date, close FROM close_raw WHERE code=? ORDER BY date",
+    "SELECT date, close FROM price WHERE code=? ORDER BY date",
     "SELECT date, kind, title, url FROM event WHERE code=? ORDER BY date, kind, title, url",
+    "SELECT * FROM verdict_history WHERE code=? ORDER BY recorded_at",
+    "SELECT * FROM note_run WHERE code=? ORDER BY analyzed_at, report_id, prompt",
+    "SELECT * FROM note_finding WHERE code=? ORDER BY report_id, prompt, seq",
 )
 
 
@@ -883,6 +927,7 @@ def write_page(path, html):
 def build_companies(db, rows, everything=False):
     """Render the company pages that are missing or out of date; returns how many."""
     db.execute("CREATE TABLE IF NOT EXISTS page(code TEXT PRIMARY KEY, hash TEXT)")
+    db.executescript(notes.TABLES)
     folder = OUT / "c"
     folder.mkdir(parents=True, exist_ok=True)
     built = dict(db.execute("SELECT code, hash FROM page").fetchall())

@@ -10,8 +10,11 @@ import sys
 from itertools import pairwise
 from pathlib import Path
 
+import balance
 import dcf
+import direction
 import quality
+import tracking
 
 DB = Path(__file__).resolve().parent / "data" / "finstat.db"
 LABELS = {
@@ -316,6 +319,9 @@ def metrics(db, code, cyclical):
     m["audit_bad"] = bool(bad_opinion or unreliable)
     m["dcf"] = dcf_of(db, code, m)
     m.update(quality.company(db, code, m))
+    market = db.execute("SELECT market FROM company WHERE code=?", (code,)).fetchone()[0]
+    m["balance"] = balance.company(db, code, m, market)
+    m["direction"] = direction.company(db, code, m)
     return m
 
 
@@ -338,7 +344,7 @@ def gap(points, revenue):
 
 
 def cautions(db, code, m):
-    out = []
+    out = balance.cautions(m.get("balance") or {})
     if m["cash_conversion"] is not None and m["cash_conversion"] < 0.8:
         out.append(f"이익의 질: 영업현금흐름이 순이익의 {m['cash_conversion']:.1f}배")
     for key, label in (("receivable_gap", "매출채권"), ("inventory_gap", "재고")):
@@ -403,6 +409,8 @@ def main():
         )
     db.commit()
     quality.add_ranks(db)
+    changes = tracking.record(db)
+    print(f"판정·신호 기록 추가 {changes}건")
     print({LABELS[k]: v for k, v in counts.items()})
     return 0
 

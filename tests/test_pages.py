@@ -21,6 +21,8 @@ class IncrementalPageTests(unittest.TestCase):
             "CREATE TABLE company(code TEXT, collected_at TEXT);"
             "CREATE TABLE financial(code TEXT, period_type TEXT, period_end TEXT, metric TEXT, value REAL);"
             "CREATE TABLE close_raw(code TEXT, date TEXT, close REAL);"
+            "CREATE TABLE price(code TEXT, date TEXT, close REAL);"
+            "CREATE TABLE verdict_history(code TEXT, recorded_at TEXT);"
             "CREATE TABLE event(code TEXT, date TEXT, kind TEXT, title TEXT, url TEXT);"
             "INSERT INTO company VALUES('A', '2026-01-01'), ('B', '2026-01-01');"
         )

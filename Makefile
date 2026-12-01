@@ -18,12 +18,12 @@ LOCK ?= flock -n -E 75 data/cron.lock
 DB := data/finstat.db
 STAMP := data/web.stamp
 # 이 중 하나라도 STAMP 보다 새로우면 분석과 화면 생성을 다시 한다
-INPUTS := $(DB) analyze.py dcf.py quality.py build_web.py universe.json $(wildcard reports/*.json)
+INPUTS := $(DB) analyze.py dcf.py quality.py balance.py direction.py signals.py tracking.py notes.py build_web.py universe.json $(wildcard reports/*.json)
 COLLECT = $(LOCK) timeout --kill-after=60 $(TIMEOUT) $(UV) run --no-project --with yfinance python collect.py
 WEB = $(MAKE) --no-print-directory web
 
 .DEFAULT_GOAL := help
-.PHONY: help web rebuild changed collect refresh price update daily mail test lockdir
+.PHONY: help web rebuild changed collect refresh price reparse notes update daily mail test lockdir
 
 help:  ## 이 설명을 보여 줍니다
 	@echo "사용법: make <대상>"
@@ -31,8 +31,9 @@ help:  ## 이 설명을 보여 줍니다
 	@grep -E '^[a-z]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
 	@echo
 	@echo "어떤 때 무엇을:"
-	@echo "  분석·화면 소스(analyze, dcf, quality, build_web)를 고쳤다 -> make web  (전 회사 화면이 다시 만들어짐)"
-	@echo "  수집 항목(collect.py, market-data-hub)을 늘렸다          -> make refresh"
+	@echo "  분석·화면 소스(analyze, dcf, quality, balance, direction, signals, tracking, build_web)를 고쳤다 -> make web  (전 회사 화면이 다시 만들어짐)"
+	@echo "  market-data-hub 가 공시에서 읽는 항목을 늘렸다            -> make reparse"
+	@echo "  수집 항목(collect.py)을 늘렸다                             -> make refresh"
 	@echo "  새 공시만 반영하고 싶다                                   -> make changed"
 	@echo
 	@echo "제한 시간은 TIMEOUT=4h (예: make refresh TIMEOUT=6h)"
@@ -63,6 +64,14 @@ collect: lockdir  ## 전 회사를 수집합니다 (hub 에 최근 자료가 있
 refresh: lockdir  ## 전 회사를 새로 내려받습니다 (오래 걸리고 DART 하루 한도를 씀)
 	$(COLLECT) --refresh
 	@$(WEB)
+
+reparse: lockdir  ## 저장된 공시를 다시 해석합니다 (hub 가 읽는 항목을 늘렸을 때, 내려받기 없음)
+	$(COLLECT) --reparse
+	@$(WEB)
+
+notes:  ## 주석을 LLM 으로 읽습니다 (LLM 한도 사용): make notes C="161890 AAPL"
+	@test -n "$(C)" || { echo '예: make notes C="161890 AAPL"'; exit 2; }
+	timeout --kill-after=60 $(TIMEOUT) python3 notes.py $(C)
 
 price: lockdir  ## 주가와 시가총액만 갱신합니다
 	$(COLLECT) --price-only
