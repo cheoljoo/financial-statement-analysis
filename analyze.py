@@ -14,6 +14,7 @@ import balance
 import dcf
 import direction
 import quality
+import review
 import tracking
 
 DB = Path(__file__).resolve().parent / "data" / "finstat.db"
@@ -322,6 +323,7 @@ def metrics(db, code, cyclical):
     market = db.execute("SELECT market FROM company WHERE code=?", (code,)).fetchone()[0]
     m["balance"] = balance.company(db, code, m, market)
     m["direction"] = direction.company(db, code, m)
+    m["review"] = review.company(db, code, m)
     return m
 
 
@@ -411,6 +413,7 @@ def main():
     quality.add_ranks(db)
     changes = tracking.record(db)
     print(f"판정·신호 기록 추가 {changes}건")
+    print(f"주석 반영 재평가 기록 추가 {review.record(db)}건")
     print({LABELS[k]: v for k, v in counts.items()})
     return 0
 

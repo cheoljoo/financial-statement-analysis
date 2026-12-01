@@ -18,12 +18,12 @@ LOCK ?= flock -n -E 75 data/cron.lock
 DB := data/finstat.db
 STAMP := data/web.stamp
 # 이 중 하나라도 STAMP 보다 새로우면 분석과 화면 생성을 다시 한다
-INPUTS := $(DB) analyze.py dcf.py quality.py balance.py direction.py signals.py tracking.py notes.py build_web.py universe.json $(wildcard reports/*.json)
+INPUTS := $(DB) analyze.py dcf.py quality.py balance.py direction.py signals.py tracking.py notes.py review.py build_web.py universe.json $(wildcard reports/*.json)
 COLLECT = $(LOCK) timeout --kill-after=60 $(TIMEOUT) $(UV) run --no-project --with yfinance python collect.py
 WEB = $(MAKE) --no-print-directory web
 
 .DEFAULT_GOAL := help
-.PHONY: help web rebuild changed collect refresh price reparse notes update daily mail test lockdir
+.PHONY: help web rebuild changed collect refresh price reparse notes review llm usage update daily mail test lockdir
 
 help:  ## 이 설명을 보여 줍니다
 	@echo "사용법: make <대상>"
@@ -72,6 +72,18 @@ reparse: lockdir  ## 저장된 공시를 다시 해석합니다 (hub 가 읽는 
 notes:  ## 주석을 LLM 으로 읽습니다 (LLM 한도 사용): make notes C="161890 AAPL"
 	@test -n "$(C)" || { echo '예: make notes C="161890 AAPL"'; exit 2; }
 	timeout --kill-after=60 $(TIMEOUT) python3 notes.py $(C)
+
+review:  ## 주석의 숫자로 다시 평가합니다 (LLM 한도 사용): make review C="007340" 또는 C=--buy
+	@test -n "$(C)" || { echo '예: make review C="007340 AAPL"  또는  make review C=--buy'; exit 2; }
+	timeout --kill-after=60 $(TIMEOUT) python3 review.py $(C)
+	@$(WEB)
+
+llm:  ## cron 이 하는 주석 처리를 지금 실행합니다 (agy 한도 사용). 특정 회사: make llm C="005930"
+	$(LOCK) timeout --kill-after=60 $(TIMEOUT) python3 llm.py $(if $(C),read $(C),daily)
+	@$(WEB)
+
+usage:  ## agy 와 claude 의 남은 사용 한도를 봅니다
+	@python3 llm.py usage
 
 price: lockdir  ## 주가와 시가총액만 갱신합니다
 	$(COLLECT) --price-only

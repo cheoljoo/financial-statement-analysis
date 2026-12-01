@@ -19,6 +19,7 @@ import balance
 import direction
 import notes
 import quality
+import review
 import signals
 import tracking
 from analyze import DB, LABELS, series, year_ago
@@ -43,7 +44,7 @@ TITLES = {
     "AVOID": "볼 필요가 적은 종목 (재무 위험)",
 }
 
-STYLE = """body{font:15px/1.6 sans-serif;max-width:76em;margin:1.5em auto;padding:0 1em;color:#222}
+STYLE = """body{font:15px/1.6 sans-serif;max-width:none;margin:1.5em 0;padding:0 2cm;color:#222}
 table{border-collapse:collapse;display:block;overflow-x:auto;margin:.5em 0}td,th{border:1px solid #ccc;padding:.2em .6em;white-space:nowrap}
 td.n{text-align:right}td.w{white-space:normal;min-width:18em}th{background:#f4f4f4;cursor:pointer}nav a{margin-right:1em}
 .BUY{background:#e5f5e5}.WATCH{background:#fff6da}.SELL{background:#ffe9dc}.AVOID{background:#fbdede}.note{color:#666;font-size:13px}
@@ -76,7 +77,7 @@ ICON_LINK = f"<link rel=icon type='image/svg+xml' href=\"data:image/svg+xml,{url
 
 def page(title, body, depth=""):
     links = "".join(f"<a href='{depth}{file}'>{escape(name)}</a>" for name, file in GROUPS)
-    nav = f"<nav><a href='/'>홈</a><a href='{depth}index.html'>요약</a>{links}<a href='{depth}guide.html'>지표 읽는 법</a><a href='{depth}features.html'>기능과 참조 저장소</a><a href='{depth}checks.html'>검산</a></nav>"
+    nav = f"<nav><a href='/'>홈</a><a href='{depth}index.html'>요약</a>{links}<a href='{depth}review.html'>주석 재평가</a><a href='{depth}guide.html'>지표 읽는 법</a><a href='{depth}features.html'>기능과 참조 저장소</a><a href='{depth}checks.html'>검산</a></nav>"
     return (
         f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
         f"<title>{escape(title)}</title>{ICON_LINK}<style>{STYLE}</style>{nav}<h1>{escape(title)}</h1>{body}"
@@ -382,6 +383,7 @@ def company_page(db, row):
     body = (
         f"<p class='{row['class']}'><b>{LABELS[row['class']]}</b> — {escape('; '.join(reasons))}</p>"
         + (f"<p><b>주의:</b> {escape('; '.join(warns))}</p>" if warns else "")
+        + review.headline(m)
         + f"<h2>해석</h2>{narrative(m, fy)}"
     )
 
@@ -517,6 +519,7 @@ def company_page(db, row):
     body += direction.section(db, code, m, market)
     body += balance.section(m.get("balance"), market)
     body += dcf_section(m, market, current[1] if current else None)
+    body += review.section(db, code, m, market)
     body += notes.section(db, code)
     body += quality.section(m, bool(row["cyclical"]))
 
@@ -895,7 +898,7 @@ GUIDE.extend(signals.GUIDE)
 
 
 # a change in any of these renders every company page again
-CODE_FILES = ("build_web.py", "analyze.py", "dcf.py", "quality.py", "balance.py", "direction.py", "signals.py", "tracking.py", "notes.py")
+CODE_FILES = ("build_web.py", "analyze.py", "dcf.py", "quality.py", "balance.py", "direction.py", "signals.py", "tracking.py", "notes.py", "review.py")
 # what company_page reads besides the company and analysis row
 PAGE_QUERIES = (
     "SELECT * FROM financial WHERE code=? ORDER BY period_type, period_end, metric",
@@ -905,6 +908,8 @@ PAGE_QUERIES = (
     "SELECT * FROM verdict_history WHERE code=? ORDER BY recorded_at",
     "SELECT * FROM note_run WHERE code=? ORDER BY analyzed_at, report_id, prompt",
     "SELECT * FROM note_finding WHERE code=? ORDER BY report_id, prompt, seq",
+    "SELECT * FROM fact_run WHERE code=? ORDER BY analyzed_at, report_id, prompt",
+    "SELECT * FROM fact WHERE code=? ORDER BY report_id, prompt, seq",
 )
 
 
@@ -937,7 +942,7 @@ def write_page(path, html):
 def build_companies(db, rows, everything=False):
     """Render the company pages that are missing or out of date; returns how many."""
     db.execute("CREATE TABLE IF NOT EXISTS page(code TEXT PRIMARY KEY, hash TEXT)")
-    db.executescript(notes.TABLES)
+    db.executescript(notes.TABLES + review.TABLES)
     folder = OUT / "c"
     folder.mkdir(parents=True, exist_ok=True)
     built = dict(db.execute("SELECT code, hash FROM page").fetchall())
@@ -989,6 +994,7 @@ def main(argv=None):
     )
     guide += "<h2>읽는 순서</h2><ol><li>위험 신호(감사의견, 적자, 현금 유출)부터 확인</li><li>3년 추세: 매출과 영업이익의 방향</li><li>최근 분기: 방향이 바뀌었는가</li><li>이익의 질: 현금이 따라오는가</li><li>마지막에 가격(PER·PBR)과 주가 추세</li></ol><p class=note>기준값은 단순화한 것이며 과거 데이터로 검증(백테스트)하지 않았습니다.</p>"
     write_page(OUT / "guide.html", page("지표 읽는 법", guide))
+    write_page(OUT / "review.html", page("주석 반영 재평가", review.summary(db)))
 
     features = (
         "<p>저장소의 <b>방식과 아이디어를 참조해 새로 작성</b>했습니다. 해당 저장소의 코드를 복사하거나 설치해 쓰지 않았습니다.</p>"

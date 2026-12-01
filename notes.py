@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Read the footnotes of the latest annual report with an LLM and keep only what can be found in the report.
 
-Run: python3 notes.py 161890 AAPL [--model sonnet] [--dry-run] [--force]
+Run: python3 notes.py 161890 AAPL [--model gemini-4-hydrogen-medium] [--dry-run] [--force]
 
-The report is stored by market-data-hub. The chosen parts go to `claude -p` with no tools; every finding must quote the
+The report is stored by market-data-hub. The chosen parts go to the Gemini CLI (llm.py); every finding must quote the
 report, and the quote and the amount are checked against the text before they are marked verified. A report is read
-once per prompt version. The company page shows the confirmed findings. Nothing here changes a verdict, and cron does not
-run it.
+once. The company page shows the confirmed findings. Nothing here changes a verdict. Cron reads new BUY companies.
 """
 
 import argparse
@@ -18,12 +17,12 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
 import sys
-import tempfile
 import urllib.parse
 import zipfile
 from pathlib import Path
+
+import llm
 
 HUB_DIR = Path(os.environ.get("MARKET_DATA_HUB_DIR", Path.home() / "market-data-hub"))
 sys.path.insert(0, str(HUB_DIR))
@@ -31,7 +30,7 @@ sys.path.insert(0, str(HUB_DIR))
 DB = Path(__file__).resolve().parent / "data" / "finstat.db"
 PROJECT = "financial-statement-analysis"
 KEEP = dt.timedelta(days=36500)  # a filed report does not change
-MODEL = "sonnet"
+MODEL = llm.MODEL
 MAX_CHARS = 200_000
 
 ITEMS = {
@@ -146,7 +145,7 @@ def kr_parts(files):
     for name, text in sections:
         if len(sections) > 1 and not any(k in name for k in KR_HEADINGS):
             continue
-        limit = MAX_CHARS if len(sections) == 1 else 30_000 if re.search("우발|특수관계|차입|약정", name) else 12_000
+        limit = MAX_CHARS if len(sections) == 1 else 30_000 if re.search("우발|특수관계|차입|약정|위험", name) else 12_000
         if len(text) > limit:
             cut.append(name)
         chosen.append(f"[주석: {name}]\n{text[:limit]}")
@@ -167,7 +166,7 @@ def us_parts(markup):
     audit, _ = longest(r"(?i)Opinions? on the Financial Statements", r"(?i)/s/", 10_000)  # the opinion and the critical matters
     if not audit:
         audit, _ = longest(r"(?i)Critical Audit Matter", r"(?i)/s/", 8000)
-    notes, shortened = longest(r"(?i)Notes to (the )?Consolidated Financial Statements", r"(?i)Report of Independent Registered|Item 9\.", MAX_CHARS - 10_000)
+    notes, shortened = longest(r"(?i)Notes to (the )?(Consolidated )?Financial Statements", r"(?i)Report of Independent Registered|Item 9\.", MAX_CHARS - 10_000)
     legal, _ = longest(r"(?i)Item 3\. *Legal Proceedings", r"(?i)Item 4\.", 6000)
     parts = [("Auditor report", audit), ("Legal proceedings", legal), ("Notes", notes)]
     return "\n".join(f"[{name}]\n{body}" for name, body in parts if body), ["Notes"] if shortened else []
@@ -226,23 +225,21 @@ def fetch(hub, code, market):
     return accession, f"10-K ({recent['reportDate'][i]})", url, text, cut
 
 
-def ask(text, model):
-    """(findings, usage) from claude -p with no tools, run in an empty folder so no project instructions are read."""
-    command = [
-        "claude", "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-        "--model", model, "--system-prompt", SYSTEM, "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
-    ]
-    prompt = f"{question()}\n\n<원문>\n{text}\n</원문>"
-    with tempfile.TemporaryDirectory() as folder:
-        done = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=900, cwd=folder, check=False)
-    try:
-        reply = json.loads(done.stdout)
-    except ValueError:
-        raise RuntimeError(f"claude 실패 (exit {done.returncode}): {(done.stderr or done.stdout)[:200]}") from None
-    if reply.get("is_error"):
-        raise RuntimeError(f"claude 실패: {str(reply.get('result'))[:200]}")
-    answer = reply.get("structured_output") or json.loads(reply["result"])
-    return answer["findings"], reply
+def ask(text, model, system=SYSTEM, schema=None, asked=None, key="findings"):
+    """(answer, reply) from the Gemini CLI with no tools; see llm.py."""
+    return llm.ask(text, model, system, schema or SCHEMA, asked or question(), key)
+
+
+def already(db, code, report_id):
+    """This report was read with the current items, by whatever model: it is not read again."""
+    return bool(db.execute(
+        "SELECT 1 FROM note_finding WHERE code=? AND report_id=? AND item='audit_matter'", (code, report_id)
+    ).fetchone())
+
+
+def read_one(db, code, model, report_id, report, url, text, cut):
+    findings, reply = ask(text, model)
+    save(db, code, report_id, version(model), report, url, model, text, cut, findings, reply)
 
 
 def squeeze(text):
@@ -345,7 +342,7 @@ def main(argv=None):
     parser.add_argument("codes", nargs="+")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--dry-run", action="store_true", help="fetch and cut the report only")
-    parser.add_argument("--force", action="store_true", help="read a report again")
+    parser.add_argument("--force", action="store_true", help="read a report again even when it was read before")
     args = parser.parse_args(argv)
     from market_data_hub import Hub
 
@@ -363,11 +360,10 @@ def main(argv=None):
             print(f"{code} {row[1]}: {report}, {len(text):,}자" + (f", 줄인 곳 {len(cut)}개" if cut else ""), flush=True)
             if args.dry_run:
                 continue
-            if not args.force and db.execute("SELECT 1 FROM note_run WHERE code=? AND report_id=? AND prompt=?", (code, report_id, prompt)).fetchone():
+            if not args.force and already(db, code, report_id):
                 print("  이미 분석함")
                 continue
-            findings, reply = ask(text, args.model)
-            save(db, code, report_id, prompt, report, url, args.model, text, cut, findings, reply)
+            read_one(db, code, args.model, report_id, report, url, text, cut)
             good = db.execute("SELECT SUM(verified), COUNT(*) FROM note_finding WHERE code=? AND report_id=? AND prompt=?", (code, report_id, prompt)).fetchone()
             print(f"  결과 {good[1]}건 중 원문 확인 {good[0]}건", flush=True)
         except Exception as error:  # one company must not stop the others

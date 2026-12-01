@@ -61,7 +61,10 @@ DART 하루 한도(hub 가 셈, 기본 18,000회)가 100회 미만으로 남으�
 
 - `tracking.py`: 판정과 매도 신호가 바뀐 시점을 `verdict_history` 에 쌓습니다 (2026-12-01 부터, 지우지 않음). 근거와 검증 방법은 `docs/analysis_basis.md`.
 
-- `notes.py`: 주석을 LLM 으로 읽고 원문에서 확인된 것만 회사 화면 "주석 점검"에 보여 줍니다. 자동 실행하지 않습니다. `make notes C="161890 AAPL"`. LLM 사용 한도를 씁니다.
+- `notes.py`: 주석을 LLM 으로 읽고 원문에서 확인된 것만 회사 화면 "주석 점검"에 보여 줍니다. `make notes C="161890 AAPL"`. LLM 사용 한도를 씁니다.
+
+- `llm.py`: 주석을 읽는 `notes.py`·`review.py` 는 Gemini CLI(`agy`)를 씁니다(모델 `gemini-4-hydrogen-medium`, `FINSTAT_LLM_MODEL`). cron 은 "살 만한 후보" 중 최신 연간 보고서를 아직 읽지 않은 곳만 하루 5곳(`FINSTAT_LLM_LIMIT`)까지 읽고, `agy` 5시간 한도가 20% 미만이면 멈춥니다. 읽은 보고서는 모델을 바꿔도 다시 읽지 않습니다(`--force` 제외). agy·claude 의 5시간·7일 남은 비율(실행 전·후), 모델, 토큰은 `llm_usage` 표에 남고 결과 메일에 실립니다. `make llm`, `make usage`, 끄려면 `NO_LLM=1`.
+- `review.py`: 주석의 숫자(감가상각비, 1년 내 만기, 영업권, 신종자본증권, 희석 주식, 보증, 피소, 일회성 손익)로 다시 계산해 "유지·주의·재검토·판단 불가"를 판정 옆에 보여 줍니다. 판정은 바꾸지 않고 `review_history` 에 따로 기록합니다. `make review C="007340"` 또는 `C=--buy`. LLM 사용 한도를 씁니다.
 
 필요한 항목은 `market-data-hub` 가 저장해 둔 공시에서 읽습니다. 읽는 항목이 늘면 `make reparse` (내려받기 없음). 순차입금은 장기 투자증권을 빼지 않으며, 차입금 계정을 알 수 없는 회사는 비워 둡니다.
 

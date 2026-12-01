@@ -42,4 +42,11 @@ echo "$(date '+%F %T') 시작"
 # 2. 자료(finstat.db)나 분석·화면 소스가 마지막 생성보다 새로우면 다시 만든다. 중간에 실패하면 다음 실행에서 다시 한다
 make --no-print-directory web LOCK=
 
+# 3. "살 만한 후보" 중 최신 연간 보고서를 아직 읽지 않은 곳의 주석을 Gemini CLI(agy)로 읽고 화면에 반영한다.
+#    사용량은 llm_usage 표에 남아 결과 메일에 실린다. 실패해도 위의 결과는 그대로다. NO_LLM=1 이면 건너뛴다
+if [ -z "${NO_LLM:-}" ]; then
+    python3 llm.py daily || echo "$(date '+%F %T') 주석 처리 실패 (다음 실행에서 다시)"
+    make --no-print-directory web LOCK=
+fi
+
 echo "$(date '+%F %T') 끝"

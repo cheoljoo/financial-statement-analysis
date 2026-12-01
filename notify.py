@@ -10,6 +10,7 @@ and optionally FINSTAT_MAIL_TO (default: the sender) and FINSTAT_SITE_URL. Envir
 
 import argparse
 import getpass
+import json
 import os
 import platform
 import re
@@ -22,6 +23,8 @@ from datetime import datetime, timedelta
 from email.message import EmailMessage
 from html import escape
 from pathlib import Path
+
+import llm
 
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "data" / "finstat.db"
@@ -97,6 +100,39 @@ def stored_state():
     ]
 
 
+def llm_state(since):
+    """[(item, [lines])] about the footnote reading of the run that started at "since"."""
+    if not DB.exists():
+        return []
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    try:
+        rows = db.execute(
+            "SELECT run_at, source, model, companies, failed, calls, input_tokens, cached_tokens, output_tokens, before, after, note "
+            "FROM llm_usage ORDER BY run_at"
+        ).fetchall()
+    except sqlite3.Error:
+        rows = []
+    finally:
+        db.close()
+    if not rows:
+        return [("LLM 사용", ["기록 없음"])]
+    run_at, source, model, companies, failed, calls, read, cached, written, before, after, note = rows[-1]
+    done, errors = json.loads(companies), json.loads(failed)
+    fresh = datetime.fromisoformat(run_at).replace(tzinfo=None) >= since - timedelta(minutes=1)
+    out = [
+        ("모델", [f"{model} (Gemini CLI, agy)"]),
+        ("실행", [f"{run_at[:19].replace('T', ' ')} ({'cron' if source == 'cron' else '직접 실행'})"
+                + ("" if fresh else " · 이번 실행에서는 읽지 않음. 아래는 마지막 기록")]),
+        ("처리", [f"{len(done)}곳, 호출 {calls}번" + (f" · {note}" if note else ""), *done]),
+        ("토큰", [f"입력 {read:,} · 캐시 {cached:,} · 출력 {written:,}"]),
+        ("남은 한도 (실행 전 → 후)", llm.describe(json.loads(before), json.loads(after))
+         + ["같은 시간에 다른 곳에서 쓴 양도 함께 잡힘. 1% 미만의 사용은 0 으로 보일 수 있음"]),
+    ]
+    if errors:
+        out.append((f"실패 {len(errors)}건", errors[:10]))
+    return out
+
+
 def summary(log):
     """The lines of the run log that say what happened."""
     out = []
@@ -138,7 +174,10 @@ def message(status, seconds, log, config):
     ]
     if config.get("FINSTAT_SITE_URL"):
         run.append(("화면", [config["FINSTAT_SITE_URL"]]))
-    sections = [("실행 결과", run), ("자료 상태", stored_state()), ("실행 환경", system_info())]
+    sections = [
+        ("실행 결과", run), ("주석 처리 (LLM 사용량)", llm_state(finished - timedelta(seconds=seconds))),
+        ("자료 상태", stored_state()), ("실행 환경", system_info()),
+    ]
     mail = EmailMessage()
     mail["Subject"] = f"[financial-statement-analysis] {finished:%Y-%m-%d} {result} ({socket.gethostname()})"
     mail["From"] = config.get("GMAIL_SENDER", "")
