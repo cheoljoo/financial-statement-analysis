@@ -416,6 +416,14 @@ def company_page(db, row):
         + review.headline(m)
         + f"<h2>해석</h2>{narrative(m, fy)}"
     )
+    converted = db.execute("SELECT source FROM financial WHERE code=? AND source LIKE '%→USD' LIMIT 1", (code,)).fetchone()
+    if m.get("annual_basis") or converted:
+        remarks = []
+        if m.get("annual_basis"):
+            remarks.append("분기 재무제표가 없어(20-F·40-F 제출 회사) 최근 회계연도 값으로 4분기 합을 대신했습니다. 최신 분기 실적은 반영되지 않습니다")
+        if converted:
+            remarks.append(f"재무제표는 {escape(converted['source'].split(', ')[-1].replace('→USD', ''))}로 보고하며, 기간 평균 환율(재무상태는 기말 환율)로 달러로 바꾼 값입니다")
+        body = f"<p class=note><b>연간 기준·환산:</b> {'. '.join(remarks)}.</p>" + body
 
     closes = [
         (r["date"], r["close"])

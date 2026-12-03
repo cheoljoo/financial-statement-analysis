@@ -71,7 +71,7 @@ def classify(m):
         )
         sell.append(f"영업이익 감소({changes}, 전년 대비)이고 주가가 200일 평균 아래")
     if ok("ttm_op", lambda v: v < 0) and m.get("above_200d") is False:
-        sell.append("최근 4개 분기 영업적자이고 주가가 하락 추세")
+        sell.append(("최근 회계연도" if m.get("annual_basis") else "최근 4개 분기") + " 영업적자이고 주가가 하락 추세")
     if ok("per", lambda v: v > 60) and ok("rev_growth", lambda v: v < 5):
         sell.append("PER 60배 초과인데 매출 성장 5% 미만")
     if sell:
