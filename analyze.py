@@ -236,6 +236,12 @@ def metrics(db, code, cyclical):
         )
     }
     t = {k: ttm(v) for k, v in q.items()}
+    # a foreign filer (20-F, 40-F) has no quarterly statements here: the latest fiscal year stands in for the last four quarters
+    annual = fy["revenue"] and all(v is None for v in t.values())
+    if annual:
+        yearly = {k: series(db, code, "FY", k) for k in q}
+        fiscal_end = max(fy["revenue"])
+        t = {k: yearly[k].get(fiscal_end) for k in q}
     equity = last(point["equity_total"]) if point["equity_total"] else last(point["equity"])
     owner_equity = last(point["equity_owner"]) or last(point["equity"])
     liabilities = last(point["liabilities"])
@@ -285,6 +291,11 @@ def metrics(db, code, cyclical):
         "receivable_gap": gap(point["receivables"], q["revenue"]),
         "inventory_gap": gap(point["inventory"], q["revenue"]),
     }
+    if annual:
+        for key, metric in (("rev_growth", "revenue"), ("op_growth", "op_income")):
+            before = [e for e in sorted(fy[metric]) if e < fiscal_end]
+            m[key] = growth(fy[metric].get(fiscal_end), fy[metric][before[-1]]) if before and fiscal_end in fy[metric] else None
+    m["annual_basis"] = bool(annual)
     ni_years = sorted(fy["net_income"])[-3:]
     m["loss_years"] = sum(1 for y in ni_years if fy["net_income"][y] < 0)
     op_years = [fy["op_income"][y] for y in sorted(fy["op_income"])[-3:]]
