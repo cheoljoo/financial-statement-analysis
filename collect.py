@@ -338,6 +338,18 @@ INVESTOR_DAYS = 120
 GIVE_UP_AFTER = 20  # this many dividend downloads failing in a row: yahoo is refusing, ask again next run
 
 
+UNSUPPORTED = "지원 안 함"
+
+
+def unsupported_reason(text):
+    """The hub says why in English; the page shows it in Korean."""
+    if "other than USD" in text:
+        return "USD 가 아닌 통화로 보고 (환율 변환 미지원)"
+    if "ifrs-full" in text:
+        return "IFRS 항목 이름 미지원 (us-gaap 만 읽음)"
+    return text.split("unsupported:")[-1].strip()
+
+
 def collect_extra(db, hub, universe, only=None):
     """Dividend history (downloaded by the hub), foreign investor flows and the sector (both already in the hub)."""
     columns = [row[1] for row in db.execute("PRAGMA table_info(investor)")]
@@ -508,6 +520,8 @@ def main():
                     Exception
                 ) as error:  # one company must not stop the run; the problem is shown on the web
                     message = f"{label} 수집 실패: {error if isinstance(error, RuntimeError) else type(error).__name__}"
+                    if "unsupported:" in str(error):  # a known limit, not worth retrying every day
+                        message = f"{label} {UNSUPPORTED}: {unsupported_reason(str(error))}"
                     db.execute("INSERT INTO problem VALUES(?,?)", (code, message))
                     print(f"{code} {message}", file=sys.stderr)
             if market == "KR" and not price_only and not financials.dart_remaining(hub):
@@ -516,7 +530,7 @@ def main():
                 continue
             # a report is done only when it was read without any problem; otherwise the next run tries again
             if changed and code in changed and code not in postponed:
-                if db.execute("SELECT 1 FROM problem WHERE code=?", (code,)).fetchone():
+                if db.execute("SELECT 1 FROM problem WHERE code=? AND message NOT LIKE ?", (code, f"%{UNSUPPORTED}%")).fetchone():
                     failed(db, code, changed[code])
                 else:
                     remember(db, code, changed[code])

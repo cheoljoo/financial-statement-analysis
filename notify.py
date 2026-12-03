@@ -89,7 +89,9 @@ def stored_state():
             "SELECT market, last, COUNT(*) FROM (SELECT c.market, MAX(p.date) AS last FROM close_raw p "
             "JOIN company c USING(code) GROUP BY c.code) GROUP BY market, last ORDER BY market, last DESC"
         ).fetchall()
-        problems = db.execute("SELECT code, message FROM problem ORDER BY code").fetchall()
+        rows = db.execute("SELECT code, message FROM problem ORDER BY code").fetchall()
+        problems = [r for r in rows if "지원 안 함" not in r[1]]
+        skipped = [r for r in rows if "지원 안 함" in r[1]]
     except sqlite3.Error as error:
         return [("DB", [f"읽지 못함: {error}"])]
     finally:
@@ -98,6 +100,7 @@ def stored_state():
         ("회사 수", [f"{market} {count}개" for market, count in companies]),
         ("주가 기준일", [f"{market} {day}: {count}개" for market, day, count in dates]),
         (f"수집 문제 {len(problems)}건", [f"{code} {message}" for code, message in problems[:30]] or ["없음"]),
+        (f"지원하지 않는 형식 {len(skipped)}건 (분석 제외, 재시도 안 함)", [f"{code} {message}" for code, message in skipped[:30]] or ["없음"]),
     ]
 
 

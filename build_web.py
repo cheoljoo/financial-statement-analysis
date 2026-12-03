@@ -27,6 +27,8 @@ import search
 import signals
 import tracking
 from analyze import DB, LABELS, series, year_ago
+
+UNSUPPORTED = "지원 안 함"  # same text as collect.py writes into the problem table
 from dcf import ASSUMPTIONS, IMPLIED_LIMITS
 
 REPO = Path(__file__).resolve().parent
@@ -740,10 +742,18 @@ def index_page(db, rows, groups):
     )
     body += market_state()
     problems = db.execute("SELECT code, message FROM problem").fetchall()
+    skipped = [p for p in problems if UNSUPPORTED in p["message"]]
+    problems = [p for p in problems if UNSUPPORTED not in p["message"]]
     if problems:
         body += (
             f"<details><summary>수집 문제 ({len(problems)})</summary><ul>"
             + "".join(f"<li>{escape(p['code'])}: {escape(p['message'])}</li>" for p in problems)
+            + "</ul></details>"
+        )
+    if skipped:
+        body += (
+            f"<details><summary>재무를 받지 못하는 회사 ({len(skipped)}) — 지원하지 않는 형식이라 분석에서 빠집니다</summary><ul>"
+            + "".join(f"<li>{escape(p['code'])}: {escape(p['message'])}</li>" for p in skipped)
             + "</ul></details>"
         )
     return page("기업 재무 분석", body)
